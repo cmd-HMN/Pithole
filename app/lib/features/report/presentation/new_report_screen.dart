@@ -98,6 +98,7 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
         roadType: _roadType,
         latitude: _pin.latitude,
         longitude: _pin.longitude,
+        userId: user?.uid ?? 'citizen-1',
       );
       final sev = (data['severity'] as Map<String, dynamic>?) ?? const {};
       final pri = (data['priority'] as Map<String, dynamic>?) ?? const {};

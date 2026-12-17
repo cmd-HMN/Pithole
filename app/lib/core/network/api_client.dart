@@ -47,14 +47,46 @@ class ApiClient {
     required String roadType,
     required double latitude,
     required double longitude,
+    String userId = 'citizen-1',
   }) async {
     final form = FormData.fromMap({
       'file': MultipartFile.fromBytes(bytes, filename: filename),
       'road_type': roadType,
       'latitude': latitude.toString(),
       'longitude': longitude.toString(),
+      'user_id': userId,
     });
     final res = await dio.post<Map<String, dynamic>>('/analyze-upload', data: form);
     return res.data ?? <String, dynamic>{};
+  }
+
+  Future<List<Map<String, dynamic>>> fetchLiveReports() async {
+    try {
+      final res = await dio.get<Map<String, dynamic>>('/live/reports');
+      final list = (res.data?['reports'] as List?) ?? const [];
+      return list.whereType<Map<String, dynamic>>().toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> updateLiveReport(
+    String reportId, {
+    String? status,
+    String? adminRemarks,
+    bool? isFlaggedFake,
+  }) async {
+    try {
+      await dio.patch<Map<String, dynamic>>(
+        '/live/reports/$reportId',
+        data: {
+          if (status != null) 'status': status,
+          if (adminRemarks != null) 'adminRemarks': adminRemarks,
+          if (isFlaggedFake != null) 'isFlaggedFake': isFlaggedFake,
+        },
+      );
+    } catch (_) {
+      // Offline/local fallback keeps state updated locally.
+    }
   }
 }

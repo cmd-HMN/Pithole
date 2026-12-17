@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -138,10 +139,76 @@ final currentUserProvider = Provider<UserProfile?>((ref) {
 });
 
 class ReportsNotifier extends StateNotifier<List<DamageReport>> {
-  ReportsNotifier() : super(const []);
+  ReportsNotifier(this._api) : super(const []) {
+    syncFromBackend();
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => syncFromBackend());
+  }
+
+  final ApiClient _api;
+  Timer? _pollTimer;
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> syncFromBackend() async {
+    final raw = await _api.fetchLiveReports();
+    if (raw.isEmpty || !mounted) return;
+    final localBytesById = {
+      for (final r in state)
+        if (r.localImageBytes != null) r.id: r.localImageBytes,
+    };
+    final remoteReports = raw.map((m) {
+      final sev = (m['severity'] as Map<String, dynamic>?) ?? const {};
+      final pri = (m['priority'] as Map<String, dynamic>?) ?? const {};
+      final dets = ((m['detections'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DetectionBox.fromMap)
+          .toList();
+      final id = (m['id'] ?? '').toString();
+      return DamageReport(
+        id: id,
+        userId: (m['userId'] ?? 'citizen-1').toString(),
+        latitude: ((m['latitude'] as num?) ?? 33.6844).toDouble(),
+        longitude: ((m['longitude'] as num?) ?? 73.0479).toDouble(),
+        geohash: (m['geohash'] ?? '').toString(),
+        roadType: (m['roadType'] ?? 'main road').toString(),
+        status: (m['status'] ?? 'Analyzed').toString(),
+        createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
+        imageUrl: _api.resolveUrl(m['imageUrl']?.toString()),
+        annotatedImageUrl: _api.resolveUrl(m['annotatedImageUrl']?.toString()),
+        depthImageUrl: _api.resolveUrl(m['depthImageUrl']?.toString()),
+        reportPdfUrl: _api.resolveUrl(m['reportPdfUrl']?.toString()),
+        localImageBytes: localBytesById[id],
+        detections: dets,
+        areaPercent: ((m['areaPercent'] as num?) ?? 0).toDouble(),
+        depthScore: ((m['depthScore'] as num?) ?? 0).toDouble(),
+        severity: SeverityInfo(
+          label: (sev['label'] ?? 'Low').toString(),
+          score: ((sev['score'] as num?) ?? 0).toDouble(),
+          confidence: ((sev['confidence'] as num?) ?? 0).toDouble(),
+          needsManualReview: (sev['needsManualReview'] as bool?) ?? false,
+        ),
+        priority: PriorityInfo(
+          score: ((pri['score'] as num?) ?? 0).toDouble(),
+          reasoning: (pri['reasoning'] ?? '').toString(),
+          suggestedAction: (pri['suggestedAction'] ?? '').toString(),
+          nearbyCount: ((pri['nearbyCount'] as num?) ?? 0).toInt(),
+        ),
+        adminRemarks: (m['adminRemarks'] ?? '').toString(),
+        isFlaggedFake: (m['isFlaggedFake'] as bool?) ?? false,
+      );
+    }).toList();
+
+    final remoteIds = remoteReports.map((r) => r.id).toSet();
+    final localOnly = state.where((r) => !remoteIds.contains(r.id)).toList();
+    state = [...remoteReports, ...localOnly];
+  }
 
   void addReport(DamageReport report) {
-    state = [report, ...state];
+    state = [report, ...state.where((r) => r.id != report.id)];
   }
 
   void updateStatus(String reportId, String newStatus, String remarks) {
@@ -149,6 +216,7 @@ class ReportsNotifier extends StateNotifier<List<DamageReport>> {
       for (final r in state)
         if (r.id == reportId) r.copyWith(status: newStatus, adminRemarks: remarks) else r,
     ];
+    _api.updateLiveReport(reportId, status: newStatus, adminRemarks: remarks);
   }
 
   void flagFake(String reportId, String reason) {
@@ -159,10 +227,13 @@ class ReportsNotifier extends StateNotifier<List<DamageReport>> {
         else
           r,
     ];
+    _api.updateLiveReport(reportId, status: 'Rejected', adminRemarks: reason, isFlaggedFake: true);
   }
 }
 
-final reportsProvider = StateNotifierProvider<ReportsNotifier, List<DamageReport>>((ref) => ReportsNotifier());
+final reportsProvider = StateNotifierProvider<ReportsNotifier, List<DamageReport>>(
+  (ref) => ReportsNotifier(ref.watch(apiClientProvider)),
+);
 
 class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
   NotificationsNotifier() : super(const []);

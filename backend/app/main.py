@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from .agent.graph import build_prioritization_graph, deterministic_narrative, make_groq_drafter
@@ -40,6 +41,7 @@ _firebase: FirebaseService | None = None
 _pipeline: RoadDamageCVPipeline | None = None
 _pdf_cache: dict[str, bytes] = {}
 _artifact_cache: dict[str, dict[str, bytes]] = {}
+_live_reports: dict[str, dict[str, Any]] = {}
 
 
 def get_firebase() -> FirebaseService:
@@ -200,6 +202,7 @@ async def analyze_uploaded_image(
     road_type: str = Form("main road"),
     latitude: float = Form(33.6844),
     longitude: float = Form(73.0479),
+    user_id: str = Form("citizen-1"),
     pipe: RoadDamageCVPipeline = Depends(get_pipeline),
 ) -> dict[str, Any]:
     """Direct multipart upload endpoint for live local CV + Depth + SAM + PDF demo."""
@@ -258,6 +261,29 @@ async def analyze_uploaded_image(
         "depth": result.depth_jpeg,
         "pdf": pdf_bytes,
     }
+    created_iso = datetime.now(timezone.utc).isoformat()
+    live_record = {
+        "id": report_id,
+        "userId": user_id,
+        "latitude": latitude,
+        "longitude": longitude,
+        "geohash": report_dict["geohash"],
+        "roadType": road_type,
+        "status": "Analyzed",
+        "createdAt": created_iso,
+        "detections": dets_json,
+        "areaPercent": result.area_percent,
+        "depthScore": result.depth_score,
+        "severity": sev_dict,
+        "priority": report_dict["priority"],
+        "imageUrl": f"/artifacts/{report_id}/original",
+        "annotatedImageUrl": f"/artifacts/{report_id}/annotated",
+        "depthImageUrl": f"/artifacts/{report_id}/depth",
+        "reportPdfUrl": f"/artifacts/{report_id}/pdf",
+        "adminRemarks": "",
+        "isFlaggedFake": False,
+    }
+    _live_reports[report_id] = live_record
     return {
         "reportId": report_id,
         "detections": dets_json,
@@ -271,6 +297,22 @@ async def analyze_uploaded_image(
         "reportPdfUrl": f"/artifacts/{report_id}/pdf",
         "timingsMs": result.timings_ms,
     }
+
+
+@app.get("/live/reports")
+async def list_live_reports() -> dict[str, Any]:
+    return {"reports": list(reversed(_live_reports.values()))}
+
+
+@app.patch("/live/reports/{report_id}")
+async def update_live_report(report_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    rec = _live_reports.get(report_id)
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+    for key in ("status", "adminRemarks", "isFlaggedFake"):
+        if key in payload:
+            rec[key] = payload[key]
+    return rec
 
 
 @app.get("/artifacts/{report_id}/{kind}")

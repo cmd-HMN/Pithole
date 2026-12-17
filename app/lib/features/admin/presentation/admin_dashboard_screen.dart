@@ -50,7 +50,14 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Priority Queue'),
-        actions: const [NotificationBellButton()],
+        actions: [
+          IconButton(
+            tooltip: 'Sync now',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.read(reportsProvider.notifier).syncFromBackend(),
+          ),
+          const NotificationBellButton(),
+        ],
       ),
       body: Column(
         children: [
