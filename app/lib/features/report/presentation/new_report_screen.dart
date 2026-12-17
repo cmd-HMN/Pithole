@@ -55,8 +55,13 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
         });
         _notify('Attached ${file.name}');
       }
-    } catch (e) {
-      _notify('Could not open picker: $e', isError: true);
+    } catch (_) {
+      _notify(
+        source == ImageSource.camera
+            ? 'Camera is not available on this device. Please choose from Gallery instead.'
+            : 'Could not open file picker. Please try again.',
+        isError: true,
+      );
     }
   }
 

@@ -267,7 +267,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             onChanged: (v) => ref.read(themeModeProvider.notifier).state = v ? ThemeMode.dark : ThemeMode.light,
           ),
           const Divider(height: 32),
-          const Text('Recent Notifications', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Recent Notifications', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              if (user != null && alerts.isNotEmpty)
+                TextButton(
+                  onPressed: () => ref.read(appNotificationsProvider.notifier).clearAll(user.uid),
+                  child: const Text('Clear all'),
+                ),
+            ],
+          ),
           const SizedBox(height: 8),
           if (alerts.isEmpty)
             const Padding(
@@ -288,6 +298,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                       title: Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800)),
                       subtitle: Text(n.body),
+                      trailing: IconButton(
+                        tooltip: 'Clear notification',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => ref.read(appNotificationsProvider.notifier).remove(n.id),
+                      ),
                       onTap: () {
                         ref.read(appNotificationsProvider.notifier).markRead(n.id);
                         if (n.actionRoute != null) context.push(n.actionRoute!);

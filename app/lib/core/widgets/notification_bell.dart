@@ -69,11 +69,21 @@ class NotificationBellButton extends ConsumerWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Notifications', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                        if (items.any((n) => !n.isRead))
-                          TextButton(
-                            onPressed: () => sheetRef.read(appNotificationsProvider.notifier).markAllRead(uid),
-                            child: const Text('Mark all read'),
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (items.any((n) => !n.isRead))
+                              TextButton(
+                                onPressed: () => sheetRef.read(appNotificationsProvider.notifier).markAllRead(uid),
+                                child: const Text('Mark all read'),
+                              ),
+                            if (items.isNotEmpty)
+                              TextButton(
+                                onPressed: () => sheetRef.read(appNotificationsProvider.notifier).clearAll(uid),
+                                child: const Text('Clear all'),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ),

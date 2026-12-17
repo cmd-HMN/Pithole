@@ -210,6 +210,14 @@ class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
         if (n.userId == userId) n.copyWith(isRead: true, requiresPopup: false) else n,
     ];
   }
+
+  void remove(String id) {
+    state = state.where((n) => n.id != id).toList();
+  }
+
+  void clearAll(String userId) {
+    state = state.where((n) => n.userId != userId).toList();
+  }
 }
 
 final appNotificationsProvider =
