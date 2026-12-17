@@ -1,0 +1,78 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:road_damage_app/core/theme/app_theme.dart';
+import 'package:road_damage_app/core/utils/geohash.dart';
+import 'package:road_damage_app/core/widgets/soft_widgets.dart';
+import 'package:road_damage_app/main.dart';
+
+double _channelLuminance(double c) => c <= 0.03928 ? c / 12.92 : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
+
+double _relativeLuminance(Color color) {
+  return 0.2126 * _channelLuminance(color.r) +
+      0.7152 * _channelLuminance(color.g) +
+      0.0722 * _channelLuminance(color.b);
+}
+
+double _contrastRatio(Color a, Color b) {
+  final l1 = _relativeLuminance(a);
+  final l2 = _relativeLuminance(b);
+  final hi = math.max(l1, l2);
+  final lo = math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+void main() {
+  test('WCAG AA contrast ratios hold for Light and Dark Flat+Neumorphism tokens', () {
+    expect(_contrastRatio(AppColors.lightInkPrimary, AppColors.lightCard), greaterThanOrEqualTo(4.5));
+    expect(_contrastRatio(AppColors.lightInkSecondary, AppColors.lightCard), greaterThanOrEqualTo(4.5));
+    expect(_contrastRatio(AppColors.lightOnPrimary, AppColors.lightPrimary), greaterThanOrEqualTo(4.5));
+
+    expect(_contrastRatio(AppColors.darkInkPrimary, AppColors.darkCard), greaterThanOrEqualTo(4.5));
+    expect(_contrastRatio(AppColors.darkInkSecondary, AppColors.darkCard), greaterThanOrEqualTo(4.5));
+    expect(_contrastRatio(AppColors.darkOnPrimary, AppColors.darkPrimary), greaterThanOrEqualTo(4.5));
+  });
+
+  test('Pure-Dart geohash matches Python backend geohash bit-for-bit', () {
+    final gh = encodeGeohash(33.6844, 73.0479, precision: 7);
+    expect(gh.length, 7);
+    expect(gh, 'ttgzwhp');
+  });
+
+  testWidgets('Soft-UI widgets and StateView render all states cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: const Scaffold(
+          body: Column(
+            children: [
+              SeverityBadge(label: 'High'),
+              StatusTimeline(currentStatus: 'Assigned'),
+              Expanded(
+                child: StateView(
+                  kind: ViewStateKind.offline,
+                  title: 'No internet connection',
+                  subtitle: 'Reconnect to submit report',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('Assigned'), findsOneWidget);
+    expect(find.text('No internet connection'), findsOneWidget);
+  });
+
+  testWidgets('App launches onboarding and navigates to Login', (tester) async {
+    await tester.pumpWidget(const ProviderScope(child: RoadDamageApp()));
+    await tester.pumpAndSettle();
+    expect(find.text('Report Road Damage in < 1 Minute'), findsOneWidget);
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pithole Road Intelligence'), findsOneWidget);
+  });
+}

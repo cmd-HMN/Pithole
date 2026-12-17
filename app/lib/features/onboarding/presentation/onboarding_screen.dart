@@ -1,0 +1,103 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/soft_widgets.dart';
+
+class OnboardingScreen extends ConsumerStatefulWidget {
+  const OnboardingScreen({super.key});
+
+  @override
+  ConsumerState<OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
+  int _page = 0;
+
+  static const _slides = [
+    (
+      icon: Icons.camera_alt_rounded,
+      title: 'Report Road Damage in < 1 Minute',
+      body: 'Snap a pothole or crack photo, auto-capture GPS location, and submit to your municipal department in 4 taps.',
+    ),
+    (
+      icon: Icons.auto_awesome_rounded,
+      title: 'AI Detection, Mask & Relative Depth',
+      body: 'Our CV pipeline detects damage types (D00–D40), segments affected area %, and estimates relative depth severity.',
+    ),
+    (
+      icon: Icons.verified_user_rounded,
+      title: 'Permissions Explained Transparently',
+      body: 'We request Camera (damage photo), Location (pinpointing the road), and Notifications (repair status alerts).',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final slide = _slides[_page];
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _finish,
+                  child: const Text('Skip'),
+                ),
+              ),
+              const Spacer(),
+              SoftCard(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  children: [
+                    Icon(slide.icon, size: 64, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(height: 20),
+                    Text(slide.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700), textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    Text(slide.body, textAlign: TextAlign.center, style: const TextStyle(height: 1.45)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(
+                  _slides.length,
+                  (i) => Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    width: i == _page ? 24 : 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: i == _page ? Theme.of(context).colorScheme.primary : Colors.grey.shade400,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+              const Spacer(),
+              SoftButton(
+                label: _page == _slides.length - 1 ? 'Get Started' : 'Next',
+                onPressed: () {
+                  if (_page < _slides.length - 1) {
+                    setState(() => _page++);
+                  } else {
+                    _finish();
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _finish() {
+    ref.read(onboardingDoneProvider.notifier).state = true;
+    context.go('/login');
+  }
+}
