@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/utils/geohash.dart';
+import '../../../core/widgets/fullscreen_image_viewer.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class NewReportScreen extends ConsumerStatefulWidget {
@@ -167,12 +168,15 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                 ),
                 if (_imageBytes != null) ...[
                   const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.memory(_imageBytes!, height: 180, width: double.infinity, fit: BoxFit.cover),
+                  GestureDetector(
+                    onTap: () => showFullscreenImage(context, title: _mediaName ?? 'Selected Photo', imageBytes: _imageBytes),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.memory(_imageBytes!, height: 190, width: double.infinity, fit: BoxFit.cover),
+                    ),
                   ),
                   const SizedBox(height: 6),
-                  Text('Selected: $_mediaName', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                  Text('Selected: $_mediaName (tap photo to zoom & save)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 ],
               ],
             ),

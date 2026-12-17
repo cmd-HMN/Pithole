@@ -13,51 +13,72 @@ class AdminDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
+  String _queueTab = 'Active';
   String _sevFilter = 'All';
-  String _statusFilter = 'All';
 
   @override
   Widget build(BuildContext context) {
     final all = [...ref.watch(reportsProvider)]..sort((a, b) => b.priority.score.compareTo(a.priority.score));
-    final filtered = all.where((r) {
-      final sevOk = _sevFilter == 'All' || r.severity.label == _sevFilter;
-      final stOk = _statusFilter == 'All' || r.status == _statusFilter;
-      return sevOk && stOk;
-    }).toList();
+    final activeList = all.where((r) => r.status != 'Resolved').toList();
+    final resolvedList = all.where((r) => r.status == 'Resolved').toList();
+    final highCount = activeList.where((r) => r.severity.label == 'High').length;
+
+    final baseList = _queueTab == 'Active' ? activeList : resolvedList;
+    final filtered = _sevFilter == 'All'
+        ? baseList
+        : baseList.where((r) => r.severity.label == _sevFilter).toList();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Admin Priority Queue')),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            child: Row(
+              children: [
+                Expanded(child: _KpiBox(label: 'Active', value: '${activeList.length}', color: Theme.of(context).colorScheme.primary)),
+                const SizedBox(width: 10),
+                Expanded(child: _KpiBox(label: 'High Risk', value: '$highCount', color: Theme.of(context).colorScheme.error)),
+                const SizedBox(width: 10),
+                Expanded(child: _KpiBox(label: 'Resolved', value: '${resolvedList.length}', color: Colors.green.shade700)),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Row(
               children: [
                 Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _sevFilter,
-                    decoration: const InputDecoration(labelText: 'Severity', isDense: true, border: OutlineInputBorder()),
-                    items: ['All', 'High', 'Medium', 'Low'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
-                    onChanged: (v) => setState(() => _sevFilter = v ?? 'All'),
+                  child: SegmentedButton<String>(
+                    segments: [
+                      ButtonSegment(value: 'Active', label: Text('Active (${activeList.length})')),
+                      ButtonSegment(value: 'Resolved', label: Text('Resolved (${resolvedList.length})')),
+                    ],
+                    selected: {_queueTab},
+                    onSelectionChanged: (s) => setState(() => _queueTab = s.first),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _statusFilter,
-                    decoration: const InputDecoration(labelText: 'Status', isDense: true, border: OutlineInputBorder()),
-                    items: ['All', 'Submitted', 'Analyzed', 'Assigned', 'Resolved']
-                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-                        .toList(),
-                    onChanged: (v) => setState(() => _statusFilter = v ?? 'All'),
-                  ),
+                const SizedBox(width: 10),
+                DropdownButton<String>(
+                  value: _sevFilter,
+                  underline: const SizedBox.shrink(),
+                  items: ['All', 'High', 'Medium', 'Low']
+                      .map((e) => DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontWeight: FontWeight.w600))))
+                      .toList(),
+                  onChanged: (v) => setState(() => _sevFilter = v ?? 'All'),
                 ),
               ],
             ),
           ),
           Expanded(
             child: filtered.isEmpty
-                ? const StateView(kind: ViewStateKind.empty, title: 'No matching reports', subtitle: 'Adjust severity or status filters.')
+                ? StateView(
+                    kind: ViewStateKind.empty,
+                    title: _queueTab == 'Active' ? 'All caught up!' : 'No resolved reports yet',
+                    subtitle: _queueTab == 'Active'
+                        ? 'Zero active reports match this filter.'
+                        : 'Resolved reports will appear here after maintenance.',
+                  )
                 : ListView.separated(
                     padding: const EdgeInsets.all(16),
                     itemCount: filtered.length,
@@ -70,8 +91,10 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                           children: [
                             CircleAvatar(
                               radius: 22,
-                              backgroundColor: Theme.of(context).colorScheme.primary,
-                              child: Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                              backgroundColor: _queueTab == 'Resolved' ? Colors.green.shade700 : Theme.of(context).colorScheme.primary,
+                              child: _queueTab == 'Resolved'
+                                  ? const Icon(Icons.check, color: Colors.white)
+                                  : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
@@ -90,12 +113,34 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                                 ],
                               ),
                             ),
+                            const Icon(Icons.chevron_right_rounded),
                           ],
                         ),
                       );
                     },
                   ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _KpiBox extends StatelessWidget {
+  const _KpiBox({required this.label, required this.value, required this.color});
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SoftCard(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+      child: Column(
+        children: [
+          Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: color)),
+          const SizedBox(height: 2),
+          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
         ],
       ),
     );

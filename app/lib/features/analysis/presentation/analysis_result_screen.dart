@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/fullscreen_image_viewer.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class AnalysisResultScreen extends ConsumerStatefulWidget {
@@ -19,19 +20,20 @@ class AnalysisResultScreen extends ConsumerStatefulWidget {
 class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
   String _layer = 'Mask';
 
-  Widget _buildImagePane(DamageReport r, String mode) {
+  Widget _buildClickableImage(DamageReport r, String mode) {
     final url = switch (mode) {
       'Original' => r.imageUrl,
       'Mask' => r.annotatedImageUrl,
       'Depth' => r.depthImageUrl,
       _ => r.annotatedImageUrl,
     };
+    final bytes = mode == 'Original' ? r.localImageBytes : null;
 
-    if (mode == 'Original' && r.localImageBytes != null) {
-      return Image.memory(r.localImageBytes!, height: 260, width: double.infinity, fit: BoxFit.contain);
-    }
-    if (url != null && url.isNotEmpty) {
-      return Image.network(
+    Widget imgWidget;
+    if (bytes != null) {
+      imgWidget = Image.memory(bytes, height: 260, width: double.infinity, fit: BoxFit.contain);
+    } else if (url != null && url.isNotEmpty) {
+      imgWidget = Image.network(
         url,
         height: 260,
         width: double.infinity,
@@ -41,14 +43,50 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
             : const SizedBox(height: 260, child: Center(child: CircularProgressIndicator())),
         errorBuilder: (_, __, ___) => _placeholder(mode, r),
       );
+    } else {
+      imgWidget = _placeholder(mode, r);
     }
-    return _placeholder(mode, r);
+
+    return GestureDetector(
+      onTap: () => showFullscreenImage(
+        context,
+        title: '${r.id} • $mode',
+        imageUrl: url,
+        imageBytes: bytes,
+      ),
+      child: Stack(
+        children: [
+          Container(
+            color: Colors.black12,
+            width: double.infinity,
+            child: imgWidget,
+          ),
+          Positioned(
+            right: 8,
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(999)),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.fullscreen_rounded, color: Colors.white, size: 15),
+                  SizedBox(width: 4),
+                  Text('Tap to zoom & save', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _placeholder(String mode, DamageReport r) {
     return Container(
       height: 220,
       width: double.infinity,
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
         gradient: mode == 'Depth'
@@ -57,7 +95,7 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
       ),
       child: Center(
         child: Text(
-          'Upload a road photo with FastAPI running to view live $mode image (${r.detections.map((d) => d.damageClass).join(", ")})',
+          'No live $mode image for ${r.id} yet.\nUpload a photo with FastAPI running to view.',
           textAlign: TextAlign.center,
           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
         ),
@@ -70,11 +108,10 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
     final reports = ref.watch(reportsProvider);
     final match = reports.where((r) => r.id == widget.reportId);
     if (match.isEmpty) {
-      return const Scaffold(
-        body: StateView(kind: ViewStateKind.error, title: 'Analysis report not found'),
-      );
+      return const Scaffold(body: StateView(kind: ViewStateKind.error, title: 'Analysis report not found'));
     }
     final r = match.first;
+    final api = ref.read(apiClientProvider);
 
     return Scaffold(
       appBar: AppBar(title: Text('Analysis • ${r.id}')),
@@ -91,7 +128,7 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Low confidence (${(r.severity.confidence * 100).toStringAsFixed(0)}%) — flagged for manual engineering review.',
+                        'Low confidence (${(r.severity.confidence * 100).toStringAsFixed(0)}%) — flagged for manual review.',
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                     ),
@@ -118,12 +155,12 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
                   child: _layer == 'Compare'
                       ? Row(
                           children: [
-                            Expanded(child: _buildImagePane(r, 'Original')),
+                            Expanded(child: _buildClickableImage(r, 'Original')),
                             const SizedBox(width: 8),
-                            Expanded(child: _buildImagePane(r, 'Depth')),
+                            Expanded(child: _buildClickableImage(r, 'Depth')),
                           ],
                         )
-                      : InteractiveViewer(child: _buildImagePane(r, _layer)),
+                      : _buildClickableImage(r, _layer),
                 ),
               ],
             ),
@@ -140,9 +177,9 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
                     SeverityBadge(label: r.severity.label),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
                     _MetricTile(label: 'Affected Area', value: '${r.areaPercent.toStringAsFixed(1)}%'),
                     _MetricTile(label: 'Depth Score', value: r.depthScore.toStringAsFixed(2)),
@@ -160,19 +197,22 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
                 Text('Priority Score: ${r.priority.score.toStringAsFixed(1)} / 100', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
                 Text(r.priority.reasoning),
-                if (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  SoftButton(
-                    label: 'Open Generated PDF Report',
-                    secondary: true,
-                    icon: Icons.picture_as_pdf_rounded,
-                    onPressed: () => launchUrl(Uri.parse(r.reportPdfUrl!), mode: LaunchMode.externalApplication),
-                  ),
-                ],
+                const SizedBox(height: 12),
+                SoftButton(
+                  label: 'Open Generated PDF Report',
+                  secondary: true,
+                  icon: Icons.picture_as_pdf_rounded,
+                  onPressed: () {
+                    final pdfUrl = (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty)
+                        ? api.resolveUrl(r.reportPdfUrl)
+                        : '${api.baseUrl}/artifacts/${r.id}/pdf?road_type=${Uri.encodeComponent(r.roadType)}&severity=${r.severity.label}&priority_score=${r.priority.score}&area_pct=${r.areaPercent}&depth_score=${r.depthScore}';
+                    launchUrl(Uri.parse(pdfUrl), mode: LaunchMode.externalApplication);
+                  },
+                ),
               ],
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           SoftButton(
             label: 'Track in My Reports',
             onPressed: () => context.go('/citizen/reports'),
@@ -192,7 +232,7 @@ class _MetricTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
         const SizedBox(height: 4),
         Text(label, style: const TextStyle(fontSize: 12)),
       ],

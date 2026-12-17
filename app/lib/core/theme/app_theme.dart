@@ -116,15 +116,39 @@ class AppTheme {
         colorScheme: const ColorScheme.light(
           primary: AppColors.lightPrimary,
           onPrimary: AppColors.lightOnPrimary,
+          secondary: AppColors.lightPrimary,
+          secondaryContainer: Color(0xFFDBEAFE),
+          onSecondaryContainer: Color(0xFF1E3A8A),
           surface: AppColors.lightCard,
           onSurface: AppColors.lightInkPrimary,
           error: AppColors.severityHighLight,
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: AppColors.lightCard,
+          indicatorColor: const Color(0xFFDBEAFE),
+          iconTheme: WidgetStateProperty.resolveWith(
+            (s) => IconThemeData(color: s.contains(WidgetState.selected) ? AppColors.lightPrimary : AppColors.lightInkSecondary),
+          ),
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (s) => TextStyle(
+              fontSize: 12,
+              fontWeight: s.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
+              color: s.contains(WidgetState.selected) ? AppColors.lightPrimary : AppColors.lightInkSecondary,
+            ),
+          ),
+        ),
+        chipTheme: ChipThemeData(
+          selectedColor: const Color(0xFFDBEAFE),
+          checkmarkColor: AppColors.lightPrimary,
+          labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         appBarTheme: const AppBarTheme(
           backgroundColor: AppColors.lightCanvas,
           foregroundColor: AppColors.lightInkPrimary,
           elevation: 0,
           centerTitle: false,
+          titleTextStyle: TextStyle(color: AppColors.lightInkPrimary, fontSize: 20, fontWeight: FontWeight.w800),
         ),
         extensions: const [SoftUiTokens.light],
       );
@@ -136,15 +160,32 @@ class AppTheme {
         colorScheme: const ColorScheme.dark(
           primary: AppColors.darkPrimary,
           onPrimary: AppColors.darkOnPrimary,
+          secondary: AppColors.darkPrimary,
+          secondaryContainer: Color(0xFF1E3A5F),
+          onSecondaryContainer: Color(0xFFDBEAFE),
           surface: AppColors.darkCard,
           onSurface: AppColors.darkInkPrimary,
           error: AppColors.severityHighDark,
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: AppColors.darkCard,
+          indicatorColor: const Color(0xFF1E3A5F),
+          iconTheme: WidgetStateProperty.resolveWith(
+            (s) => IconThemeData(color: s.contains(WidgetState.selected) ? AppColors.darkPrimary : AppColors.darkInkSecondary),
+          ),
+        ),
+        chipTheme: ChipThemeData(
+          selectedColor: const Color(0xFF1E3A5F),
+          checkmarkColor: AppColors.darkPrimary,
+          labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         appBarTheme: const AppBarTheme(
           backgroundColor: AppColors.darkCanvas,
           foregroundColor: AppColors.darkInkPrimary,
           elevation: 0,
           centerTitle: false,
+          titleTextStyle: TextStyle(color: AppColors.darkInkPrimary, fontSize: 20, fontWeight: FontWeight.w800),
         ),
         extensions: const [SoftUiTokens.dark],
       );

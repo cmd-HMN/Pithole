@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/fullscreen_image_viewer.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class AdminReportDetailScreen extends ConsumerStatefulWidget {
@@ -32,6 +34,7 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
       return const Scaffold(body: StateView(kind: ViewStateKind.error, title: 'Report not found'));
     }
     final r = match.first;
+    final api = ref.read(apiClientProvider);
     _selectedStatus ??= r.status;
     if (_remarksCtrl.text.isEmpty && r.adminRemarks.isNotEmpty) {
       _remarksCtrl.text = r.adminRemarks;
@@ -42,6 +45,19 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (r.annotatedImageUrl != null && r.annotatedImageUrl!.isNotEmpty) ...[
+            SoftCard(
+              padding: const EdgeInsets.all(10),
+              child: GestureDetector(
+                onTap: () => showFullscreenImage(context, title: '${r.id} • Detection & Mask', imageUrl: r.annotatedImageUrl),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(r.annotatedImageUrl!, height: 210, width: double.infinity, fit: BoxFit.contain),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           SoftCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -61,10 +77,9 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                   secondary: true,
                   icon: Icons.picture_as_pdf_rounded,
                   onPressed: () async {
-                    final api = ref.read(apiClientProvider);
                     final url = (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty)
                         ? api.resolveUrl(r.reportPdfUrl)
-                        : '${api.baseUrl}/report/${r.id}';
+                        : '${api.baseUrl}/artifacts/${r.id}/pdf?road_type=${Uri.encodeComponent(r.roadType)}&severity=${r.severity.label}&priority_score=${r.priority.score}&area_pct=${r.areaPercent}&depth_score=${r.depthScore}&lat=${r.latitude}&lon=${r.longitude}';
                     await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
                   },
                 ),
@@ -100,8 +115,17 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                       ...ref.read(notificationsProvider),
                     ];
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Updated ${r.id} to $nextStatus')),
+                      SnackBar(
+                        content: Text(
+                          nextStatus == 'Resolved'
+                              ? '${r.id} resolved and moved to Resolved tab.'
+                              : 'Updated ${r.id} to $nextStatus',
+                        ),
+                      ),
                     );
+                    if (nextStatus == 'Resolved' && context.canPop()) {
+                      context.pop();
+                    }
                   },
                 ),
               ],
