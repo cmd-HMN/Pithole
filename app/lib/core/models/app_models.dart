@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 class UserProfile {
   const UserProfile({
     required this.uid,
@@ -78,6 +80,7 @@ class DamageReport {
     this.annotatedImageUrl,
     this.depthImageUrl,
     this.reportPdfUrl,
+    this.localImageBytes,
     this.detections = const [],
     this.areaPercent = 0.0,
     this.depthScore = 0.0,
@@ -98,6 +101,7 @@ class DamageReport {
   final String? annotatedImageUrl;
   final String? depthImageUrl;
   final String? reportPdfUrl;
+  final Uint8List? localImageBytes;
   final List<DetectionBox> detections;
   final double areaPercent;
   final double depthScore;

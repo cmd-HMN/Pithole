@@ -7,9 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
 
-from .agent.graph import build_prioritization_graph, make_groq_drafter
+from .agent.graph import build_prioritization_graph, deterministic_narrative, make_groq_drafter
+from .agent.tools import compute_priority_formula, encode_geohash
 from .auth import AuthUser, get_current_user
 from .config import settings
 from .cv_pipeline import RoadDamageCVPipeline
@@ -26,11 +28,18 @@ from .schemas import (
 )
 
 app = FastAPI(title="Pithole Road Damage AI Backend", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 gpu_semaphore = asyncio.Semaphore(1)
 
 _firebase: FirebaseService | None = None
 _pipeline: RoadDamageCVPipeline | None = None
 _pdf_cache: dict[str, bytes] = {}
+_artifact_cache: dict[str, dict[str, bytes]] = {}
 
 
 def get_firebase() -> FirebaseService:
@@ -185,15 +194,105 @@ async def prioritize_report(
     )
 
 
+@app.post("/analyze-upload")
+async def analyze_uploaded_image(
+    file: UploadFile = File(...),
+    road_type: str = Form("main road"),
+    latitude: float = Form(33.6844),
+    longitude: float = Form(73.0479),
+    pipe: RoadDamageCVPipeline = Depends(get_pipeline),
+) -> dict[str, Any]:
+    """Direct multipart upload endpoint for live local CV + Depth + SAM + PDF demo."""
+    import uuid
+
+    raw_bytes = await file.read()
+    if not raw_bytes or len(raw_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid or oversized image.")
+
+    report_id = f"ISB-{uuid.uuid4().hex[:6].upper()}"
+    async with gpu_semaphore:
+        result = await asyncio.to_thread(pipe.analyze, raw_bytes)
+
+    dets_json = [d.to_dict() for d in result.detections]
+    sev_dict = {
+        "label": result.severity.label,
+        "score": result.severity.score,
+        "confidence": result.severity.confidence,
+        "needsManualReview": result.severity.needs_manual_review,
+    }
+    formula = compute_priority_formula(
+        severity_score=result.severity.score,
+        road_type=road_type,
+        nearby_count=0,
+        days_unresolved=0.0,
+        sensitive_poi_l=0,
+    )
+    report_dict = {
+        "id": report_id,
+        "location": {"latitude": latitude, "longitude": longitude},
+        "geohash": encode_geohash(latitude, longitude, 7),
+        "roadType": road_type,
+        "status": "Analyzed",
+        "detections": dets_json,
+        "areaPercent": result.area_percent,
+        "depthScore": result.depth_score,
+        "severity": sev_dict,
+    }
+    reasoning, action = deterministic_narrative({"report": report_dict, "formula": formula, "nearby_reports": []})
+    report_dict["priority"] = {
+        "score": formula["P"],
+        "reasoning": reasoning,
+        "suggestedAction": action,
+        "nearbyCount": 0,
+    }
+    pdf_bytes = generate_repair_report_pdf(
+        report_dict,
+        original_img_bytes=raw_bytes,
+        annotated_img_bytes=result.annotated_jpeg,
+        depth_img_bytes=result.depth_jpeg,
+    )
+    _pdf_cache[report_id] = pdf_bytes
+    _artifact_cache[report_id] = {
+        "original": raw_bytes,
+        "annotated": result.annotated_jpeg,
+        "depth": result.depth_jpeg,
+        "pdf": pdf_bytes,
+    }
+    return {
+        "reportId": report_id,
+        "detections": dets_json,
+        "areaPercent": result.area_percent,
+        "depthScore": result.depth_score,
+        "severity": sev_dict,
+        "priority": report_dict["priority"],
+        "imageUrl": f"/artifacts/{report_id}/original",
+        "annotatedImageUrl": f"/artifacts/{report_id}/annotated",
+        "depthImageUrl": f"/artifacts/{report_id}/depth",
+        "reportPdfUrl": f"/artifacts/{report_id}/pdf",
+        "timingsMs": result.timings_ms,
+    }
+
+
+@app.get("/artifacts/{report_id}/{kind}")
+async def get_artifact(report_id: str, kind: str) -> Response:
+    bundle = _artifact_cache.get(report_id)
+    if not bundle or kind not in bundle:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found.")
+    media = "application/pdf" if kind == "pdf" else "image/jpeg"
+    return Response(content=bundle[kind], media_type=media)
+
+
 @app.get("/report/{report_id}")
 async def get_report_pdf(
     report_id: str,
     user: AuthUser = Depends(get_current_user),
     fb: FirebaseService = Depends(get_firebase),
 ) -> Response:
+    if report_id in _pdf_cache:
+        return Response(content=_pdf_cache[report_id], media_type="application/pdf")
     report = fb.get_report(report_id)
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
     _authorize_report_access(report, user)
-    pdf_bytes = _pdf_cache.get(report_id) or generate_repair_report_pdf(report)
+    pdf_bytes = generate_repair_report_pdf(report)
     return Response(content=pdf_bytes, media_type="application/pdf")

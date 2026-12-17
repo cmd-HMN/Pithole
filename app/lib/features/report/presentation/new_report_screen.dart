@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,7 +23,8 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
   final _picker = ImagePicker();
   String _roadType = 'main road';
   LatLng _pin = const LatLng(33.6844, 73.0479);
-  String? _mediaLabel;
+  String? _mediaName;
+  Uint8List? _imageBytes;
   bool _submitting = false;
   String? _uploadError;
 
@@ -29,13 +32,18 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
     try {
       final file = isVideo
           ? await _picker.pickVideo(source: source, maxDuration: const Duration(seconds: 10))
-          : await _picker.pickImage(source: source, maxWidth: 1280, imageQuality: 82);
+          : await _picker.pickImage(source: source, maxWidth: 1280, imageQuality: 85);
       if (file != null && mounted) {
-        setState(() => _mediaLabel = '${isVideo ? 'Video' : 'Photo'}: ${file.name}');
+        final bytes = isVideo ? null : await file.readAsBytes();
+        setState(() {
+          _mediaName = file.name;
+          _imageBytes = bytes;
+          _uploadError = null;
+        });
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        setState(() => _mediaLabel = 'Demo sample road photo attached');
+        setState(() => _uploadError = 'Could not open picker: $e');
       }
     }
   }
@@ -45,37 +53,76 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
       setState(() => _uploadError = 'No internet connection. Reconnect and tap Retry.');
       return;
     }
+    if (_imageBytes == null) {
+      setState(() => _uploadError = 'Please select or capture a road damage photo first.');
+      return;
+    }
+
     setState(() {
       _submitting = true;
       _uploadError = null;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 350));
+
+    final api = ref.read(apiClientProvider);
     final user = ref.read(currentUserProvider);
-    final id = 'ISB-${DateTime.now().millisecondsSinceEpoch % 10000}';
-    final report = DamageReport(
-      id: id,
-      userId: user?.uid ?? 'citizen-1',
-      latitude: _pin.latitude,
-      longitude: _pin.longitude,
-      geohash: encodeGeohash(_pin.latitude, _pin.longitude),
-      roadType: _roadType,
-      status: 'Analyzed',
-      createdAt: DateTime.now(),
-      detections: const [DetectionBox(damageClass: 'D40', bbox: [48, 72, 230, 210], confidence: 0.87)],
-      areaPercent: 11.4,
-      depthScore: 0.76,
-      severity: const SeverityInfo(label: 'High', score: 0.83, confidence: 0.87, needsManualReview: false),
-      priority: const PriorityInfo(
-        score: 77.2,
-        reasoning: 'Priority score is 77.20/100 based on High pothole severity and road importance.',
-        suggestedAction: 'Dispatch patching crew within 48 hours.',
-        nearbyCount: 1,
-      ),
-    );
-    ref.read(reportsProvider.notifier).addReport(report);
-    if (!mounted) return;
-    setState(() => _submitting = false);
-    context.pushReplacement('/analysis/$id');
+
+    try {
+      final data = await api.analyzeUploadedPhoto(
+        bytes: _imageBytes!,
+        filename: _mediaName ?? 'road.jpg',
+        roadType: _roadType,
+        latitude: _pin.latitude,
+        longitude: _pin.longitude,
+      );
+      final sev = (data['severity'] as Map<String, dynamic>?) ?? const {};
+      final pri = (data['priority'] as Map<String, dynamic>?) ?? const {};
+      final detList = ((data['detections'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(DetectionBox.fromMap)
+          .toList();
+
+      final id = (data['reportId'] ?? 'ISB-${DateTime.now().millisecondsSinceEpoch % 10000}').toString();
+      final report = DamageReport(
+        id: id,
+        userId: user?.uid ?? 'citizen-1',
+        latitude: _pin.latitude,
+        longitude: _pin.longitude,
+        geohash: encodeGeohash(_pin.latitude, _pin.longitude),
+        roadType: _roadType,
+        status: 'Analyzed',
+        createdAt: DateTime.now(),
+        imageUrl: api.resolveUrl(data['imageUrl']?.toString()),
+        annotatedImageUrl: api.resolveUrl(data['annotatedImageUrl']?.toString()),
+        depthImageUrl: api.resolveUrl(data['depthImageUrl']?.toString()),
+        reportPdfUrl: api.resolveUrl(data['reportPdfUrl']?.toString()),
+        localImageBytes: _imageBytes,
+        detections: detList,
+        areaPercent: ((data['areaPercent'] as num?) ?? 0).toDouble(),
+        depthScore: ((data['depthScore'] as num?) ?? 0).toDouble(),
+        severity: SeverityInfo(
+          label: (sev['label'] ?? 'Low').toString(),
+          score: ((sev['score'] as num?) ?? 0).toDouble(),
+          confidence: ((sev['confidence'] as num?) ?? 0).toDouble(),
+          needsManualReview: (sev['needsManualReview'] as bool?) ?? false,
+        ),
+        priority: PriorityInfo(
+          score: ((pri['score'] as num?) ?? 0).toDouble(),
+          reasoning: (pri['reasoning'] ?? '').toString(),
+          suggestedAction: (pri['suggestedAction'] ?? '').toString(),
+          nearbyCount: ((pri['nearbyCount'] as num?) ?? 0).toInt(),
+        ),
+      );
+      ref.read(reportsProvider.notifier).addReport(report);
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      context.pushReplacement('/analysis/$id');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _uploadError = 'Backend unreachable at ${api.baseUrl}. Start FastAPI (`uvicorn backend.app.main:app`) and tap Retry.';
+      });
+    }
   }
 
   @override
@@ -118,9 +165,14 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                     ),
                   ],
                 ),
-                if (_mediaLabel != null) ...[
-                  const SizedBox(height: 10),
-                  Text(_mediaLabel!, style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (_imageBytes != null) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(_imageBytes!, height: 180, width: double.infinity, fit: BoxFit.cover),
+                  ),
+                  const SizedBox(height: 6),
+                  Text('Selected: $_mediaName', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 ],
               ],
             ),

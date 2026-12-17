@@ -61,9 +61,11 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                   secondary: true,
                   icon: Icons.picture_as_pdf_rounded,
                   onPressed: () async {
-                    final base = const String.fromEnvironment('API_BASE_URL', defaultValue: 'http://10.0.2.2:8000');
-                    final uri = Uri.parse(r.reportPdfUrl ?? '$base/report/${r.id}');
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                    final api = ref.read(apiClientProvider);
+                    final url = (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty)
+                        ? api.resolveUrl(r.reportPdfUrl)
+                        : '${api.baseUrl}/report/${r.id}';
+                    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
                   },
                 ),
               ],

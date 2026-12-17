@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
@@ -15,7 +17,53 @@ class AnalysisResultScreen extends ConsumerStatefulWidget {
 }
 
 class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
-  String _layer = 'Boxes + Mask';
+  String _layer = 'Mask';
+
+  Widget _buildImagePane(DamageReport r, String mode) {
+    final url = switch (mode) {
+      'Original' => r.imageUrl,
+      'Mask' => r.annotatedImageUrl,
+      'Depth' => r.depthImageUrl,
+      _ => r.annotatedImageUrl,
+    };
+
+    if (mode == 'Original' && r.localImageBytes != null) {
+      return Image.memory(r.localImageBytes!, height: 260, width: double.infinity, fit: BoxFit.contain);
+    }
+    if (url != null && url.isNotEmpty) {
+      return Image.network(
+        url,
+        height: 260,
+        width: double.infinity,
+        fit: BoxFit.contain,
+        loadingBuilder: (_, child, progress) => progress == null
+            ? child
+            : const SizedBox(height: 260, child: Center(child: CircularProgressIndicator())),
+        errorBuilder: (_, __, ___) => _placeholder(mode, r),
+      );
+    }
+    return _placeholder(mode, r);
+  }
+
+  Widget _placeholder(String mode, DamageReport r) {
+    return Container(
+      height: 220,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: mode == 'Depth'
+            ? const LinearGradient(colors: [Color(0xFF30123B), Color(0xFF1AE4B6), Color(0xFFFABA39), Color(0xFF7A0403)])
+            : LinearGradient(colors: [Colors.blueGrey.shade800, Colors.blueGrey.shade600]),
+      ),
+      child: Center(
+        child: Text(
+          'Upload a road photo with FastAPI running to view live $mode image (${r.detections.map((d) => d.damageClass).join(", ")})',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,39 +105,25 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
                 SegmentedButton<String>(
                   segments: const [
                     ButtonSegment(value: 'Original', label: Text('Original')),
-                    ButtonSegment(value: 'Boxes + Mask', label: Text('Mask')),
-                    ButtonSegment(value: 'Depth Map', label: Text('Depth')),
+                    ButtonSegment(value: 'Mask', label: Text('Mask')),
+                    ButtonSegment(value: 'Depth', label: Text('Depth')),
+                    ButtonSegment(value: 'Compare', label: Text('Compare')),
                   ],
                   selected: {_layer},
                   onSelectionChanged: (s) => setState(() => _layer = s.first),
                 ),
                 const SizedBox(height: 14),
-                Container(
-                  height: 200,
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    gradient: _layer == 'Depth Map'
-                        ? const LinearGradient(colors: [Color(0xFF30123B), Color(0xFF1AE4B6), Color(0xFFFABA39), Color(0xFF7A0403)])
-                        : LinearGradient(colors: [Colors.blueGrey.shade800, Colors.blueGrey.shade600]),
-                  ),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _layer == 'Depth Map' ? Icons.layers_rounded : Icons.center_focus_strong_rounded,
-                          size: 44,
-                          color: Colors.white,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '$_layer Overlay (${r.detections.map((d) => d.damageClass).join(", ")})',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                        ),
-                      ],
-                    ),
-                  ),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: _layer == 'Compare'
+                      ? Row(
+                          children: [
+                            Expanded(child: _buildImagePane(r, 'Original')),
+                            const SizedBox(width: 8),
+                            Expanded(child: _buildImagePane(r, 'Depth')),
+                          ],
+                        )
+                      : InteractiveViewer(child: _buildImagePane(r, _layer)),
                 ),
               ],
             ),
@@ -126,6 +160,15 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
                 Text('Priority Score: ${r.priority.score.toStringAsFixed(1)} / 100', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
                 Text(r.priority.reasoning),
+                if (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  SoftButton(
+                    label: 'Open Generated PDF Report',
+                    secondary: true,
+                    icon: Icons.picture_as_pdf_rounded,
+                    onPressed: () => launchUrl(Uri.parse(r.reportPdfUrl!), mode: LaunchMode.externalApplication),
+                  ),
+                ],
               ],
             ),
           ),
