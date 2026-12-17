@@ -27,7 +27,20 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
   String? _mediaName;
   Uint8List? _imageBytes;
   bool _submitting = false;
-  String? _uploadError;
+
+  void _notify(String msg, {bool isError = false, VoidCallback? retry}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
+          content: Text(msg),
+          action: retry != null ? SnackBarAction(label: 'Retry', textColor: Colors.white, onPressed: retry) : null,
+        ),
+      );
+  }
 
   Future<void> _pickMedia({required bool isVideo, required ImageSource source}) async {
     try {
@@ -39,31 +52,33 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
         setState(() {
           _mediaName = file.name;
           _imageBytes = bytes;
-          _uploadError = null;
         });
+        _notify('Attached ${file.name}');
       }
     } catch (e) {
-      if (mounted) {
-        setState(() => _uploadError = 'Could not open picker: $e');
-      }
+      _notify('Could not open picker: $e', isError: true);
     }
+  }
+
+  void _removeImage() {
+    setState(() {
+      _imageBytes = null;
+      _mediaName = null;
+    });
+    _notify('Photo removed');
   }
 
   Future<void> _submit() async {
     if (ref.read(offlineModeProvider)) {
-      setState(() => _uploadError = 'No internet connection. Reconnect and tap Retry.');
+      _notify('No internet connection. Reconnect and try again.', isError: true, retry: _submit);
       return;
     }
     if (_imageBytes == null) {
-      setState(() => _uploadError = 'Please select or capture a road damage photo first.');
+      _notify('Please select or capture a road damage photo first.', isError: true);
       return;
     }
 
-    setState(() {
-      _submitting = true;
-      _uploadError = null;
-    });
-
+    setState(() => _submitting = true);
     final api = ref.read(apiClientProvider);
     final user = ref.read(currentUserProvider);
 
@@ -116,149 +131,192 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
       ref.read(reportsProvider.notifier).addReport(report);
       if (!mounted) return;
       setState(() => _submitting = false);
+      _notify('Analysis complete for $id');
       context.pushReplacement('/analysis/$id');
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _submitting = false;
-        _uploadError = 'Backend unreachable at ${api.baseUrl}. Start FastAPI (`uvicorn backend.app.main:app`) and tap Retry.';
-      });
+      setState(() => _submitting = false);
+      _notify('Backend unreachable at ${api.baseUrl}. Start FastAPI and retry.', isError: true, retry: _submit);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('New Damage Report')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          SoftCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          // 1. Top Hero Photo Upload (open, airy — no nested heavy card)
+          if (_imageBytes != null)
+            Stack(
               children: [
-                const Text('1. Capture Photo or Short Video', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                const SizedBox(height: 12),
-                Row(
+                GestureDetector(
+                  onTap: () => showFullscreenImage(context, title: _mediaName ?? 'Selected Photo', imageBytes: _imageBytes),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Image.memory(_imageBytes!, height: 220, width: double.infinity, fit: BoxFit.cover),
+                  ),
+                ),
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: Material(
+                    color: Colors.black87,
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      tooltip: 'Remove photo',
+                      icon: const Icon(Icons.close_rounded, color: Colors.white, size: 20),
+                      onPressed: _removeImage,
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 10,
+                  bottom: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(999)),
+                    child: Text(
+                      '$_mediaName • Tap to zoom',
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            Container(
+              height: 150,
+              decoration: BoxDecoration(
+                color: cs.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: cs.primary.withValues(alpha: 0.35), width: 1.5),
+              ),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pickMedia(isVideo: false, source: ImageSource.camera),
-                        icon: const Icon(Icons.camera_alt_outlined),
-                        label: const Text('Camera'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pickMedia(isVideo: false, source: ImageSource.gallery),
-                        icon: const Icon(Icons.photo_library_outlined),
-                        label: const Text('Gallery'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pickMedia(isVideo: true, source: ImageSource.camera),
-                        icon: const Icon(Icons.videocam_outlined),
-                        label: const Text('Video'),
-                      ),
-                    ),
+                    Icon(Icons.add_photo_alternate_outlined, size: 38, color: cs.primary),
+                    const SizedBox(height: 8),
+                    const Text('Add a road damage photo', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                    const SizedBox(height: 2),
+                    const Text('Camera, Gallery, or short Video', style: TextStyle(fontSize: 12)),
                   ],
                 ),
-                if (_imageBytes != null) ...[
-                  const SizedBox(height: 12),
-                  GestureDetector(
-                    onTap: () => showFullscreenImage(context, title: _mediaName ?? 'Selected Photo', imageBytes: _imageBytes),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.memory(_imageBytes!, height: 190, width: double.infinity, fit: BoxFit.cover),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text('Selected: $_mediaName (tap photo to zoom & save)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          SoftCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('2. GPS Location (Tap map to adjust pin)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                const SizedBox(height: 8),
-                Text('Lat: ${_pin.latitude.toStringAsFixed(5)}, Lon: ${_pin.longitude.toStringAsFixed(5)}  •  Geohash: ${encodeGeohash(_pin.latitude, _pin.longitude)}'),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 170,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: FlutterMap(
-                      options: MapOptions(
-                        initialCenter: _pin,
-                        initialZoom: 14,
-                        onTap: (_, pt) => setState(() => _pin = pt),
-                      ),
-                      children: [
-                        TileLayer(
-                          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: 'pk.edu.comsats.pithole',
-                        ),
-                        MarkerLayer(
-                          markers: [
-                            Marker(
-                              point: _pin,
-                              width: 36,
-                              height: 36,
-                              child: Icon(Icons.location_pin, color: Theme.of(context).colorScheme.error, size: 36),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-          SoftCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('3. Road Type', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  children: ['main road', 'collector', 'street']
-                      .map(
-                        (rt) => ChoiceChip(
-                          label: Text(rt.toUpperCase()),
-                          selected: _roadType == rt,
-                          onSelected: (_) => setState(() => _roadType = rt),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ],
-            ),
-          ),
-          if (_uploadError != null) ...[
-            const SizedBox(height: 12),
-            SoftCard(
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(_uploadError!)),
-                ],
               ),
             ),
-          ],
-          const SizedBox(height: 18),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _pickMedia(isVideo: false, source: ImageSource.camera),
+                  icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                  label: const Text('Camera'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _pickMedia(isVideo: false, source: ImageSource.gallery),
+                  icon: const Icon(Icons.photo_library_outlined, size: 18),
+                  label: const Text('Gallery'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _pickMedia(isVideo: true, source: ImageSource.camera),
+                  icon: const Icon(Icons.videocam_outlined, size: 18),
+                  label: const Text('Video'),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          // 2. Large Full-Width Interactive Map (no outer card squeezing it)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Location (Tap map to move pin)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              Text(
+                encodeGeohash(_pin.latitude, _pin.longitude),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 280,
+            child: Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: FlutterMap(
+                    options: MapOptions(
+                      initialCenter: _pin,
+                      initialZoom: 14.5,
+                      onTap: (_, pt) => setState(() => _pin = pt),
+                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'pk.edu.comsats.pithole',
+                      ),
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: _pin,
+                            width: 40,
+                            height: 40,
+                            child: Icon(Icons.location_pin, color: cs.error, size: 40),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 10,
+                  bottom: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(999)),
+                    child: Text(
+                      '${_pin.latitude.toStringAsFixed(5)}, ${_pin.longitude.toStringAsFixed(5)}',
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+
+          // 3. Clean Open Road Type Chips
+          const Text('Road Type', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            children: ['main road', 'collector', 'street']
+                .map(
+                  (rt) => ChoiceChip(
+                    label: Text(rt.toUpperCase()),
+                    selected: _roadType == rt,
+                    onSelected: (_) => setState(() => _roadType = rt),
+                  ),
+                )
+                .toList(),
+          ),
+
+          const SizedBox(height: 24),
           SoftButton(
-            label: _uploadError != null ? 'Retry Submit & Analyze' : 'Submit & Analyze',
+            label: 'Submit & Analyze',
             icon: Icons.cloud_upload_rounded,
             isLoading: _submitting,
             onPressed: _submit,

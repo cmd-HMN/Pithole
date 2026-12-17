@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
@@ -14,6 +15,7 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  final _picker = ImagePicker();
   bool? _backendOnline;
   bool _checking = false;
 
@@ -25,6 +27,29 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         _backendOnline = ok;
         _checking = false;
       });
+    }
+  }
+
+  Future<void> _pickAvatar(UserProfile? user) async {
+    try {
+      final file = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 512, imageQuality: 85);
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      ref.read(currentUserProvider.notifier).state = UserProfile(
+        uid: user?.uid ?? 'citizen-1',
+        name: user?.name ?? 'User',
+        email: user?.email ?? '',
+        role: user?.role ?? 'citizen',
+        fcmToken: user?.fcmToken,
+        avatarBytes: bytes,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Profile photo updated')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(behavior: SnackBarBehavior.floating, content: Text('Could not pick photo: $e')));
+      }
     }
   }
 
@@ -56,8 +81,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         email: emailCtrl.text.trim().isEmpty ? (user?.email ?? '') : emailCtrl.text.trim(),
         role: user?.role ?? 'citizen',
         fcmToken: user?.fcmToken,
+        avatarBytes: user?.avatarBytes,
       );
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile updated')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Profile updated')));
     }
     nameCtrl.dispose();
     emailCtrl.dispose();
@@ -69,6 +95,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final mode = ref.watch(themeModeProvider);
     final alerts = ref.watch(notificationsProvider);
     final api = ref.read(apiClientProvider);
+    final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profile & Settings')),
@@ -78,10 +105,33 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           SoftCard(
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: Theme.of(context).colorScheme.primary,
-                  child: Icon(user?.isAdmin == true ? Icons.admin_panel_settings : Icons.person, color: Colors.white, size: 28),
+                GestureDetector(
+                  onTap: () => _pickAvatar(user),
+                  child: Stack(
+                    children: [
+                      CircleAvatar(
+                        radius: 32,
+                        backgroundColor: cs.primary,
+                        backgroundImage: user?.avatarBytes != null ? MemoryImage(user!.avatarBytes!) : null,
+                        child: user?.avatarBytes == null
+                            ? Icon(user?.isAdmin == true ? Icons.admin_panel_settings : Icons.person, color: Colors.white, size: 30)
+                            : null,
+                      ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: cs.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: cs.primary, width: 1.5),
+                          ),
+                          child: Icon(Icons.camera_alt_rounded, size: 14, color: cs.primary),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -119,7 +169,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
                     _backendOnline == true ? Icons.cloud_done_rounded : Icons.cloud_queue_rounded,
-                    color: _backendOnline == true ? Colors.green.shade700 : Theme.of(context).colorScheme.primary,
+                    color: _backendOnline == true ? Colors.green.shade700 : cs.primary,
                   ),
                   title: const Text('FastAPI CV Backend', style: TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: Text('${api.baseUrl} • ${_backendOnline == null ? 'Tap Ping to verify' : (_backendOnline! ? 'Online' : 'Offline')}'),
@@ -144,7 +194,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   padding: const EdgeInsets.all(12),
                   child: Row(
                     children: [
-                      Icon(Icons.notifications_active_outlined, color: Theme.of(context).colorScheme.primary, size: 20),
+                      Icon(Icons.notifications_active_outlined, color: cs.primary, size: 20),
                       const SizedBox(width: 10),
                       Expanded(child: Text(msg)),
                     ],

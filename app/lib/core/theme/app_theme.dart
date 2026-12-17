@@ -138,9 +138,12 @@ class AppTheme {
           ),
         ),
         chipTheme: ChipThemeData(
+          backgroundColor: AppColors.lightCard,
           selectedColor: const Color(0xFFDBEAFE),
           checkmarkColor: AppColors.lightPrimary,
-          labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          side: const BorderSide(color: AppColors.lightBorder),
+          labelStyle: const TextStyle(color: AppColors.lightInkPrimary, fontWeight: FontWeight.w600, fontSize: 13),
+          secondaryLabelStyle: const TextStyle(color: AppColors.lightPrimary, fontWeight: FontWeight.w700, fontSize: 13),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         appBarTheme: const AppBarTheme(
@@ -175,9 +178,12 @@ class AppTheme {
           ),
         ),
         chipTheme: ChipThemeData(
+          backgroundColor: AppColors.darkCard,
           selectedColor: const Color(0xFF1E3A5F),
           checkmarkColor: AppColors.darkPrimary,
-          labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+          side: const BorderSide(color: AppColors.darkBorder),
+          labelStyle: const TextStyle(color: AppColors.darkInkPrimary, fontWeight: FontWeight.w600, fontSize: 13),
+          secondaryLabelStyle: const TextStyle(color: AppColors.darkPrimary, fontWeight: FontWeight.w700, fontSize: 13),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         appBarTheme: const AppBarTheme(

@@ -7,6 +7,7 @@ class UserProfile {
     required this.email,
     required this.role,
     this.fcmToken,
+    this.avatarBytes,
   });
 
   final String uid;
@@ -14,6 +15,7 @@ class UserProfile {
   final String email;
   final String role; // 'citizen' | 'admin'
   final String? fcmToken;
+  final Uint8List? avatarBytes;
 
   bool get isAdmin => role == 'admin';
 }
