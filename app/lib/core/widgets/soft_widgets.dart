@@ -6,7 +6,7 @@ class SoftCard extends StatelessWidget {
   const SoftCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(16),
+    this.padding = const EdgeInsets.symmetric(vertical: 12),
     this.onTap,
   });
 
@@ -16,24 +16,13 @@ class SoftCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<SoftUiTokens>() ?? SoftUiTokens.light;
-    final box = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: tokens.cardColor,
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
-        border: Border.all(color: tokens.borderColor, width: 1),
-        boxShadow: tokens.softShadows,
-      ),
-      child: child,
-    );
-    if (onTap == null) return box;
+    final content = Padding(padding: padding, child: child);
+    if (onTap == null) return content;
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
         onTap: onTap,
-        child: box,
+        child: content,
       ),
     );
   }
@@ -292,12 +281,13 @@ class StateView extends StatelessWidget {
 
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: SoftCard(
+        padding: const EdgeInsets.all(32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 42, color: Theme.of(context).colorScheme.primary),
+              Icon(icon, size: 44, color: Theme.of(context).colorScheme.primary),
               const SizedBox(height: 12),
               Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700), textAlign: TextAlign.center),
               if (subtitle != null) ...[
@@ -305,7 +295,7 @@ class StateView extends StatelessWidget {
                 Text(subtitle!, textAlign: TextAlign.center),
               ],
               if (actionLabel != null && onAction != null) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
                 SoftButton(label: actionLabel!, onPressed: onAction),
               ],
             ],

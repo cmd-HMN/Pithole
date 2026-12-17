@@ -93,57 +93,49 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Theme.of(context).textTheme.bodySmall?.color),
                     ),
-                    const SizedBox(height: 24),
-                    SoftCard(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SegmentedButton<String>(
-                            segments: const [
-                              ButtonSegment(value: 'citizen', icon: Icon(Icons.person_outline, size: 18), label: Text('Citizen')),
-                              ButtonSegment(value: 'admin', icon: Icon(Icons.admin_panel_settings_outlined, size: 18), label: Text('Admin')),
-                            ],
-                            selected: {_selectedRole},
-                            onSelectionChanged: (s) => setState(() => _selectedRole = s.first),
-                          ),
-                          const SizedBox(height: 16),
-                          if (_isSignup) ...[
-                            SoftTextField(
-                              controller: _nameCtrl,
-                              label: 'Full Name',
-                              prefixIcon: Icons.person_outline,
-                              validator: (v) => (v == null || v.trim().length < 2) ? 'Enter your name' : null,
-                            ),
-                            const SizedBox(height: 14),
-                          ],
-                          SoftTextField(
-                            controller: _emailCtrl,
-                            label: 'Email Address',
-                            keyboardType: TextInputType.emailAddress,
-                            prefixIcon: Icons.email_outlined,
-                            validator: (v) => (v == null || !v.contains('@')) ? 'Enter a valid email' : null,
-                          ),
-                          const SizedBox(height: 14),
-                          SoftTextField(
-                            controller: _passCtrl,
-                            label: 'Password',
-                            obscureText: true,
-                            prefixIcon: Icons.lock_outline,
-                            validator: (v) => (v == null || v.length < 8) ? 'Password must be at least 8 characters' : null,
-                          ),
-                          if (_error != null) ...[
-                            const SizedBox(height: 12),
-                            Text(_error!, style: TextStyle(color: cs.error, fontSize: 13)),
-                          ],
-                          const SizedBox(height: 20),
-                          SoftButton(
-                            label: _isSignup ? 'Create Account' : 'Sign In',
-                            isLoading: _loading,
-                            onPressed: _submit,
-                          ),
-                        ],
+                    const SizedBox(height: 28),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'citizen', icon: Icon(Icons.person_outline, size: 18), label: Text('Citizen')),
+                        ButtonSegment(value: 'admin', icon: Icon(Icons.admin_panel_settings_outlined, size: 18), label: Text('Admin')),
+                      ],
+                      selected: {_selectedRole},
+                      onSelectionChanged: (s) => setState(() => _selectedRole = s.first),
+                    ),
+                    const SizedBox(height: 20),
+                    if (_isSignup) ...[
+                      SoftTextField(
+                        controller: _nameCtrl,
+                        label: 'Full Name',
+                        prefixIcon: Icons.person_outline,
+                        validator: (v) => (v == null || v.trim().length < 2) ? 'Enter your name' : null,
                       ),
+                      const SizedBox(height: 14),
+                    ],
+                    SoftTextField(
+                      controller: _emailCtrl,
+                      label: 'Email Address',
+                      keyboardType: TextInputType.emailAddress,
+                      prefixIcon: Icons.email_outlined,
+                      validator: (v) => (v == null || !v.contains('@')) ? 'Enter a valid email' : null,
+                    ),
+                    const SizedBox(height: 14),
+                    SoftTextField(
+                      controller: _passCtrl,
+                      label: 'Password',
+                      obscureText: true,
+                      prefixIcon: Icons.lock_outline,
+                      validator: (v) => (v == null || v.length < 8) ? 'Password must be at least 8 characters' : null,
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: TextStyle(color: cs.error, fontSize: 13)),
+                    ],
+                    const SizedBox(height: 24),
+                    SoftButton(
+                      label: _isSignup ? 'Create Account' : 'Sign In',
+                      isLoading: _loading,
+                      onPressed: _submit,
                     ),
                     const SizedBox(height: 12),
                     TextButton(

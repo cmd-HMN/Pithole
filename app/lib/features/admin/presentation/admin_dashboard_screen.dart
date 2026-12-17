@@ -51,17 +51,21 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-            child: Row(
-              children: [
-                Expanded(child: _KpiBox(label: 'Pending', value: '${pendingList.length}', color: cs.primary, onTap: () => setState(() => _queueTab = 'Pending'))),
-                const SizedBox(width: 10),
-                Expanded(child: _KpiBox(label: 'Assigned', value: '${assignedList.length}', color: Colors.amber.shade800, onTap: () => setState(() => _queueTab = 'Assigned'))),
-                const SizedBox(width: 10),
-                Expanded(child: _KpiBox(label: 'Resolved', value: '${resolvedList.length}', color: Colors.green.shade700, onTap: () => setState(() => _queueTab = 'Resolved'))),
-              ],
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: IntrinsicHeight(
+              child: Row(
+                children: [
+                  Expanded(child: _KpiBox(label: 'Pending', value: '${pendingList.length}', color: cs.primary, onTap: () => setState(() => _queueTab = 'Pending'))),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: _KpiBox(label: 'Assigned', value: '${assignedList.length}', color: Colors.amber.shade800, onTap: () => setState(() => _queueTab = 'Assigned'))),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: _KpiBox(label: 'Resolved', value: '${resolvedList.length}', color: Colors.green.shade700, onTap: () => setState(() => _queueTab = 'Resolved'))),
+                ],
+              ),
             ),
           ),
+          const Divider(height: 1),
+          const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
@@ -114,7 +118,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               onSelectionChanged: (s) => setState(() => _queueTab = s.first),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 10),
+          const Divider(height: 1),
           Expanded(
             child: filtered.isEmpty
                 ? StateView(
@@ -123,56 +128,59 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     subtitle: _query.isNotEmpty ? 'Try a different search term.' : 'Reports in this stage will appear here.',
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final r = filtered[i];
                       final isAssigned = r.status == 'Assigned';
                       final isResolved = r.status == 'Resolved';
-                      return SoftCard(
+                      return InkWell(
                         onTap: () => context.push('/admin/report/${r.id}'),
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 22,
-                              backgroundColor: isResolved
-                                  ? Colors.green.shade700
-                                  : (isAssigned ? Colors.amber.shade800 : cs.primary),
-                              child: isResolved
-                                  ? const Icon(Icons.check, color: Colors.white)
-                                  : (isAssigned
-                                      ? const Icon(Icons.engineering_rounded, color: Colors.white, size: 20)
-                                      : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text('${r.id} • P=${r.priority.score.toStringAsFixed(1)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                                      SeverityBadge(label: r.severity.label),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text('${r.roadType}  •  ${r.status}  •  Nearby: ${r.priority.nearbyCount}'),
-                                  if (r.adminRemarks.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      r.adminRemarks,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w600),
-                                    ),
-                                  ],
-                                ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 22,
+                                backgroundColor: isResolved
+                                    ? Colors.green.shade700
+                                    : (isAssigned ? Colors.amber.shade800 : cs.primary),
+                                child: isResolved
+                                    ? const Icon(Icons.check, color: Colors.white)
+                                    : (isAssigned
+                                        ? const Icon(Icons.engineering_rounded, color: Colors.white, size: 20)
+                                        : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
                               ),
-                            ),
-                            const Icon(Icons.chevron_right_rounded),
-                          ],
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text('${r.id} • P=${r.priority.score.toStringAsFixed(1)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                                        SeverityBadge(label: r.severity.label),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text('${r.roadType}  •  ${r.status}  •  Nearby: ${r.priority.nearbyCount}'),
+                                    if (r.adminRemarks.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        r.adminRemarks,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w600),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right_rounded),
+                            ],
+                          ),
                         ),
                       );
                     },
@@ -193,15 +201,17 @@ class _KpiBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SoftCard(
+    return InkWell(
       onTap: onTap,
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
-      child: Column(
-        children: [
-          Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: color)),
-          const SizedBox(height: 2),
-          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-        ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        child: Column(
+          children: [
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color)),
+            const SizedBox(height: 2),
+            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          ],
+        ),
       ),
     );
   }

@@ -116,103 +116,82 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
     return Scaffold(
       appBar: AppBar(title: Text('Analysis • ${r.id}')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
         children: [
-          if (r.severity.needsManualReview)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: SoftCard(
-                child: Row(
-                  children: [
-                    const Icon(Icons.warning_amber_rounded, color: Colors.amber),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Low confidence (${(r.severity.confidence * 100).toStringAsFixed(0)}%) — flagged for manual review.',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          SoftCard(
-            child: Column(
+          if (r.severity.needsManualReview) ...[
+            Row(
               children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'Original', label: Text('Original')),
-                    ButtonSegment(value: 'Mask', label: Text('Mask')),
-                    ButtonSegment(value: 'Depth', label: Text('Depth')),
-                    ButtonSegment(value: 'Compare', label: Text('Compare')),
-                  ],
-                  selected: {_layer},
-                  onSelectionChanged: (s) => setState(() => _layer = s.first),
-                ),
-                const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: _layer == 'Compare'
-                      ? Row(
-                          children: [
-                            Expanded(child: _buildClickableImage(r, 'Original')),
-                            const SizedBox(width: 8),
-                            Expanded(child: _buildClickableImage(r, 'Depth')),
-                          ],
-                        )
-                      : _buildClickableImage(r, _layer),
+                const Icon(Icons.warning_amber_rounded, color: Colors.amber),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Low confidence (${(r.severity.confidence * 100).toStringAsFixed(0)}%) — flagged for manual review.',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
+            ),
+            const Divider(height: 24),
+          ],
+          Center(
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'Original', label: Text('Original')),
+                ButtonSegment(value: 'Mask', label: Text('Mask')),
+                ButtonSegment(value: 'Depth', label: Text('Depth')),
+                ButtonSegment(value: 'Compare', label: Text('Compare')),
+              ],
+              selected: {_layer},
+              onSelectionChanged: (s) => setState(() => _layer = s.first),
             ),
           ),
           const SizedBox(height: 14),
-          SoftCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Severity Assessment', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                    SeverityBadge(label: r.severity.label),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _MetricTile(label: 'Affected Area', value: '${r.areaPercent.toStringAsFixed(1)}%'),
-                    _MetricTile(label: 'Depth Score', value: r.depthScore.toStringAsFixed(2)),
-                    _MetricTile(label: 'Confidence', value: '${(r.severity.confidence * 100).toStringAsFixed(0)}%'),
-                  ],
-                ),
-              ],
-            ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: _layer == 'Compare'
+                ? Row(
+                    children: [
+                      Expanded(child: _buildClickableImage(r, 'Original')),
+                      const SizedBox(width: 8),
+                      Expanded(child: _buildClickableImage(r, 'Depth')),
+                    ],
+                  )
+                : _buildClickableImage(r, _layer),
           ),
-          const SizedBox(height: 14),
-          SoftCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Priority Score: ${r.priority.score.toStringAsFixed(1)} / 100', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                Text(r.priority.reasoning),
-                const SizedBox(height: 12),
-                SoftButton(
-                  label: 'Open Generated PDF Report',
-                  secondary: true,
-                  icon: Icons.picture_as_pdf_rounded,
-                  onPressed: () {
-                    final pdfUrl = (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty)
-                        ? api.resolveUrl(r.reportPdfUrl)
-                        : '${api.baseUrl}/artifacts/${r.id}/pdf?road_type=${Uri.encodeComponent(r.roadType)}&severity=${r.severity.label}&priority_score=${r.priority.score}&area_pct=${r.areaPercent}&depth_score=${r.depthScore}';
-                    launchUrl(Uri.parse(pdfUrl), mode: LaunchMode.externalApplication);
-                  },
-                ),
-              ],
-            ),
+          const Divider(height: 32),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Severity Assessment', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              SeverityBadge(label: r.severity.label),
+            ],
           ),
           const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _MetricTile(label: 'Affected Area', value: '${r.areaPercent.toStringAsFixed(1)}%'),
+              _MetricTile(label: 'Depth Score', value: r.depthScore.toStringAsFixed(2)),
+              _MetricTile(label: 'Confidence', value: '${(r.severity.confidence * 100).toStringAsFixed(0)}%'),
+            ],
+          ),
+          const Divider(height: 32),
+          Text('Priority Score: ${r.priority.score.toStringAsFixed(1)} / 100', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text(r.priority.reasoning),
+          const SizedBox(height: 16),
+          SoftButton(
+            label: 'Open Generated PDF Report',
+            secondary: true,
+            icon: Icons.picture_as_pdf_rounded,
+            onPressed: () {
+              final pdfUrl = (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty)
+                  ? api.resolveUrl(r.reportPdfUrl)
+                  : '${api.baseUrl}/artifacts/${r.id}/pdf?road_type=${Uri.encodeComponent(r.roadType)}&severity=${r.severity.label}&priority_score=${r.priority.score}&area_pct=${r.areaPercent}&depth_score=${r.depthScore}';
+              launchUrl(Uri.parse(pdfUrl), mode: LaunchMode.externalApplication);
+            },
+          ),
+          const SizedBox(height: 12),
           SoftButton(
             label: 'Track in My Reports',
             onPressed: () => context.go('/citizen/reports'),

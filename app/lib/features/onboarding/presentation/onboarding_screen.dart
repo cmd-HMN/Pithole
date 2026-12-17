@@ -50,19 +50,19 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 ),
               ),
               const Spacer(),
-              SoftCard(
-                padding: const EdgeInsets.all(28),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Column(
                   children: [
-                    Icon(slide.icon, size: 64, color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(height: 20),
-                    Text(slide.title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700), textAlign: TextAlign.center),
+                    Icon(slide.icon, size: 68, color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(height: 24),
+                    Text(slide.title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800), textAlign: TextAlign.center),
                     const SizedBox(height: 12),
-                    Text(slide.body, textAlign: TextAlign.center, style: const TextStyle(height: 1.45)),
+                    Text(slide.body, textAlign: TextAlign.center, style: const TextStyle(height: 1.5)),
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 32),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: List.generate(

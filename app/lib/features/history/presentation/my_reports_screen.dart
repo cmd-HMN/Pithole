@@ -54,28 +54,31 @@ class _MyReportsScreenState extends ConsumerState<MyReportsScreen> {
                     onAction: () => context.push('/report/new'),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final r = filtered[i];
-                      return SoftCard(
+                      return InkWell(
                         onTap: () => context.push('/report/${r.id}'),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(r.id, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                                SeverityBadge(label: r.severity.label),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text('Road: ${r.roadType}  •  Area: ${r.areaPercent.toStringAsFixed(1)}%  •  Status: ${r.status}'),
-                            const SizedBox(height: 10),
-                            StatusTimeline(currentStatus: r.status),
-                          ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(r.id, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                                  SeverityBadge(label: r.severity.label),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text('Road: ${r.roadType}  •  Area: ${r.areaPercent.toStringAsFixed(1)}%  •  Status: ${r.status}'),
+                              const SizedBox(height: 12),
+                              StatusTimeline(currentStatus: r.status),
+                            ],
+                          ),
                         ),
                       );
                     },
