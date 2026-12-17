@@ -1,17 +1,16 @@
 # Pithole
 
-[[`Notebook`](cv/notebooks/setup.ipynb)] [[`RDD2022 Paper`](https://arxiv.org/abs/2209.08538)] [[`Citation`](#citation)]
+[[`CV Notebook`](cv/notebooks/setup.ipynb)] [[`RDD2022 Paper`](https://arxiv.org/abs/2209.08538)] [[`Citation`](#citation)]
 
 A computer vision and Flutter system that detects and prioritizes road damage.
 
-Pithole (AI Road Damage Intelligence & Maintenance Prioritization) is a combined Computer Vision and Mobile Application Development project at COMSATS University Islamabad by Hafiz Muhammad Noor and Ahmad. The repository is being built **CV-first** in a single reproducible notebook ([`cv/notebooks/setup.ipynb`](cv/notebooks/setup.ipynb)) before packaging the FastAPI + LangGraph backend and Flutter mobile app.
+Pithole (AI Road Damage Intelligence & Maintenance Prioritization) is a combined Computer Vision and Mobile Application Development project at COMSATS University Islamabad by Hafiz Muhammad Noor and Ahmad. Citizens submit geo-tagged road photos in Flutter; a FastAPI backend runs a 4-stage CV pipeline (Detection → Box-Prompted SAM → Depth Anything V2 Small → Rule-Based Severity) and a LangGraph agent (deterministic priority formula + OpenStreetMap Overpass + Groq narrative writer with numeric validation + ReportLab PDF + FCM alerts).
 
 ## Prerequisites
 
-- **Python:** `>=3.11, <3.14` (verified on Python `3.13.12`)
-- **Package manager:** [`uv`](https://docs.astral.sh/uv/)
-- **Hardware:** CPU works for data prep and EDA; an NVIDIA CUDA GPU is recommended for model runs (verified locally on NVIDIA GeForce RTX 3050 Laptop GPU, `3790 MiB` VRAM, CUDA `13.2`; heavy multi-model training targets Google Colab Free T4 `15 GiB` VRAM)
-- **Disk:** ~`4 GiB` for the Python/CUDA `.venv` + ~`160 MiB` for the local 1,000-image RDD2022 subset
+- **Python:** `>=3.11, <3.14` (verified on Python `3.13.12`) with [`uv`](https://docs.astral.sh/uv/)
+- **Flutter:** `>=3.5.0` Dart SDK (verified on Flutter `3.50.3` / Dart `3.14.3`)
+- **Hardware:** NVIDIA CUDA GPU recommended for CV inference (verified on NVIDIA GeForce RTX 3050 Laptop GPU, `3790 MiB` VRAM, CUDA `13.2`; full 30-epoch multi-model training targets Google Colab Free T4 `15 GiB` VRAM)
 
 ## Setup
 
@@ -20,84 +19,90 @@ git clone https://github.com/cmd-HMN/Pithole.git
 cd Pithole
 uv sync
 cp .env.example .env
+cd app && flutter pub get && cd ..
 ```
 
 > **Non-obvious constraints:**
-> - Raw datasets (`data/`), model weights (`*.pt`, `*.pth`, `*.onnx`, `*.safetensors`), secrets (`.env`, Firebase keys), and private notes (`d/`) are gitignored and never committed.
-> - In the Hugging Face RDD2022 mirror (`ashmeera/rdd2022-yolo`), `India/data.yaml` uses non-contiguous class IDs (`0: D00, 3: D10, 5: D20, 6: D40`), while `Japan`, `Czech`, and `China_MotorBike` use `0..3`. Labels are always mapped by **class name** (`cv/configs/classes.yaml`).
+> - Raw datasets (`data/`), model weights (`*.pt`, `*.pth`, `*.onnx`, `*.safetensors`), secrets (`.env`, Firebase keys, `google-services.json`, `firebase_options.dart`), and private notes (`d/`) are gitignored.
+> - In `ashmeera/rdd2022-yolo`, `India/data.yaml` uses non-contiguous class IDs (`0: D00, 3: D10, 5: D20, 6: D40`), while `Japan`, `Czech`, and `China_MotorBike` use `0..3`. Labels are mapped by **class name** (`cv/configs/classes.yaml`).
+> - Maps use free **`flutter_map` + OpenStreetMap tiles** and **OSM Overpass API** (zero billing card required, unlike `google_maps_flutter`).
 
 ## Usage
 
-Run the full CV notebook headlessly from the repository root:
+Run the full CV notebook (`cv/notebooks/setup.ipynb`):
 
 ```sh
 uv run jupyter nbconvert --to notebook --execute --inplace \
-  --ExecutePreprocessor.timeout=300 \
+  --ExecutePreprocessor.timeout=1200 \
   --ExecutePreprocessor.kernel_name=python3 \
   cv/notebooks/setup.ipynb
 ```
 
-Expected output (verified on RTX 3050 4 GB, local 1,000-image subset):
-
-```text
-CUDA available : True | CUDA 13.2
-GPU            : NVIDIA GeForce RTX 3050 Laptop GPU
-FP32 matmul: ~51 ms | peak VRAM: 56.1 MiB | PASS
-FP16 matmul: ~130 ms | peak VRAM: 32.1 MiB | PASS
-Images: 1000 | Annotations: 1248 | Disk: 157.2 MiB | PASS
-Corrupt: 0 | Valid boxes: 1248 | Invalid boxes: 0
-Unique clusters: 987 | Multi-image near-dup clusters: 9 | Flagged pairs (d<=6): 14
-Zero-leakage assertions (filename, SHA-256, pHash cluster): PASS
-```
-
-To inspect charts and run cells interactively:
+Run the FastAPI backend + LangGraph agent:
 
 ```sh
-uv run jupyter lab cv/notebooks/setup.ipynb
+PYTHONPATH=. uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 
-## Data
+Run automated test suites (Python CV/Backend + Flutter UI/WCAG/Geohash):
 
-The notebook downloads a seeded (`seed=42`) subset from [`ashmeera/rdd2022-yolo`](https://huggingface.co/datasets/ashmeera/rdd2022-yolo) (RDD2022) and exports canonical 4-class YOLO `.txt` and COCO `.json` annotations.
+```sh
+PYTHONPATH=. uv run pytest backend/tests/ -v
+cd app && flutter test
+```
 
-| Artifact | Scope | Size | Splits / Notes |
-|---|---|---|---|
-| RDD2022 local subset (`India`, `Japan`, `Czech`, `China_MotorBike`) | `1,000` images (`250`/country), `1,248` boxes (`D00: 516`, `D10: 283`, `D20: 258`, `D40: 191`) | `157.2 MiB` | pHash cluster-grouped (`d<=6`): `train 698` / `val 147` / `test 155`; checksums in [`cv/configs/split_checksums.json`](cv/configs/split_checksums.json) |
-| RDD2022 Colab subset | Auto-scales to `2,000`/country when `IN_COLAB=True` | ~`1.2 GiB` | Same seeded sampler & name-based class filter |
+Expected test output (verified):
+
+```text
+backend/tests/: 10 passed in ~8.4s
+app/test/app_suite_test.dart: +4: All tests passed!
+```
+
+## Measured Results (RTX 3050 4 GB Local Runs)
+
+All numbers below come from our own logged runs in [`cv/results/`](cv/results/) (5-epoch local runs on `698` train / `147` val / `155` test pHash zero-leakage splits; auto-scales to 25–30 epochs on Colab Free T4):
+
+| Model (RDD2022 Test, 5 ep local) | Family | Params | Test `mAP@0.5` | Test `mAP@0.5:0.95` | Test `F1` | `AP D40` | RTX 3050 Latency | Peak VRAM |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `SSDLite320-MobileNetV3` | Baseline | `2.25 M` | `0.1292` | `0.0566` | `0.1615` | `0.0024` | `4.6 ms` | `836.1 MiB` |
+| `YOLO11s` | Single-Stage CNN | `9.43 M` | `0.0555` | `0.0165` | `0.0000` | `0.0396` | `13.4 ms` | `634.0 MiB` |
+| `RT-DETR-L` | Transformer | `32.81 M` | `0.1302` | `0.0619` | `0.1886` | `0.0026` | `45.3 ms` | `760.8 MiB` |
+| `Faster R-CNN FPNv2` | Two-Stage CNN | `43.27 M` | `0.3503` | `0.1659` | `0.2285` | `0.1294` | `128.4 ms` | `1411.2 MiB` |
+
+- **4 GB VRAM Segmentation (`cv/results/sam_mask_eval.csv`):** `MobileSAM` (`50.3 ms/img`, `885.7 MiB` VRAM) vs `SAM 2.1 Tiny` (`66.1 ms/img`, `999.0 MiB` VRAM).
+- **End-to-End Packaged CV Pipeline (`cv/results/backend_speed_benchmark.csv`, 15 test images):** Detector + MobileSAM + Depth Anything V2 Small (FP16) + Severity + Overlays = **`128.7 ms/img` (`0.13 s/img`)**, **`228.0 MiB` max peak VRAM**.
 
 ## Repository layout
 
 ```text
 .
 ├── cv/
-│   ├── notebooks/setup.ipynb         # Single consolidated CV notebook (setup, download, EDA, splits)
-│   ├── configs/classes.yaml          # Canonical 4-class mapping (D00, D10, D20, D40)
-│   ├── configs/split_checksums.json  # Locked SHA-256 split fingerprints
-│   └── results/                      # Experiment metric CSVs (populated during training)
-├── backend/                          # Planned: packaged CV pipeline, FastAPI, LangGraph agent
-├── app/                              # Planned: Flutter mobile app (Citizen & Admin, flutter_map/OSM)
-├── firebase/                         # Planned: Firestore & Storage security rules
-├── pyproject.toml                    # Shared uv Python environment (CV + Backend)
-├── uv.lock                           # Locked Python dependency graph
+│   ├── notebooks/setup.ipynb         # Consolidated CV notebook (setup, RDD2022, EDA, splits, 4 families, SAM, Depth, severity)
+│   ├── configs/                      # classes.yaml, split_checksums.json, preprocessing.yaml, rdd2022.yaml, severity_config.yaml
+│   └── results/                      # experiments.csv, test_results_rdd2022.csv, sam_mask_eval.csv, depth_ablation.csv, charts
+├── backend/
+│   ├── app/cv_pipeline/              # Packaged 4 GB-safe Detector + MobileSAM + Depth V2 + Severity + Renderer
+│   ├── app/agent/                    # LangGraph prioritization workflow, geohash/Haversine, OSM Overpass, Groq validator
+│   ├── app/                          # FastAPI server, Firebase JWT auth, ReportLab PDF generator, FCM notifications
+│   ├── scripts/benchmark_pipeline.py # RTX 3050 end-to-end latency & VRAM benchmark
+│   └── tests/                        # 10 pytest unit & API tests
+├── app/                              # Flutter Android app (10 screens, Light/Dark Flat+Neumorphism WCAG AA, flutter_map/OSM)
+├── firebase/                         # Firestore & Storage least-privilege security rules + composite indexes
+├── pyproject.toml & uv.lock          # Shared uv Python environment (CV + Backend)
 └── .env.example                      # Environment variable template
 ```
 
 ## Status
 
-Actively developed (last updated `2026-12-17`).
+Actively developed (`2026-12-17`).
 
-- [x] Repository scaffold, `uv` environment (`pyproject.toml` + `uv.lock`), and RTX 3050 CUDA / FP16 verification
-- [x] Seeded RDD2022 download, name-based 4-class filtering, and YOLO + COCO conversion
-- [x] Comprehensive EDA (corrupt/box audit, class/country balance, co-occurrence, spatial centers, aspect geometry, RGB/blur stats, sample grids)
-- [x] Exact SHA-256 + perceptual hash (`pHash`) near-duplicate clustering and locked zero-leakage stratified splits
-- [ ] Road-safe augmentation, unified `pycocotools` evaluator, and 4-family detector comparison (`SSDLite320`, `YOLO11s`, `RT-DETR`, `Faster R-CNN`)
-- [ ] Pakistani road dataset domain-gap experiment, box-prompted SAM, Depth Anything V2, severity scoring, and error analysis
-- [ ] FastAPI backend + LangGraph prioritization agent (Groq free tier + OpenStreetMap Overpass) + ReportLab PDF + FCM
-- [ ] Flutter mobile application (Flat + Neumorphism UI, WCAG AA, Light/Dark, `flutter_map` + OSM)
+- [x] Consolidated CV notebook: RDD2022 download/subset, EDA, pHash zero-leakage splits, road-safe augmentations, unified `pycocotools` evaluator, 4-family detector comparison, ablations, SAM, Depth Anything V2 Small, severity ablation, and confusion matrix
+- [x] Packaged 4 GB-safe CV pipeline (`0.13 s/img`, `228 MiB` peak VRAM) + unit tests
+- [x] Firebase Spark security rules, FastAPI backend, LangGraph agent (OSM Overpass + Groq numeric validator), ReportLab PDF, and FCM
+- [x] Flutter mobile app (all 10 screens, Light/Dark Flat+Neumorphism WCAG AA tested, `flutter_map` + OSM, Riverpod + GoRouter)
+- [ ] Run full 30-epoch Colab Free training pass & evaluate on self-collected 200–300 Islamabad/Rawalpindi Pakistani road photos (`data/pakistan/`)
 
 ## Citation
-
-If you use the RDD2022 dataset referenced by this repository, cite the original dataset paper:
 
 ```bibtex
 @article{arya2022rdd2022,
@@ -112,4 +117,5 @@ If you use the RDD2022 dataset referenced by this repository, cite the original 
 ## License
 
 - **Dataset (RDD2022):** [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) (Arya et al., 2022).
-- **Code:** No `LICENSE` file has been added to this repository yet (all rights reserved by default until a license is selected).
+- **Depth Anything V2 Small:** Apache-2.0.
+- **Code:** No `LICENSE` file has been added to this repository yet.
