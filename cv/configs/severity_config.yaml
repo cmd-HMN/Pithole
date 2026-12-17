@@ -1,0 +1,14 @@
+weights:
+  area: 0.4
+  depth: 0.3
+  class: 0.3
+class_scores:
+  D40: 1.0
+  D20: 0.8
+  D10: 0.5
+  D00: 0.4
+area_saturation_pct: 15.0
+thresholds:
+  low_max: 0.33
+  medium_max: 0.66
+manual_review_conf: 0.5

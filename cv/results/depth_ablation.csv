@@ -1,0 +1,13 @@
+file_name,area_pct,depth_score,sev_with_depth,score_with_depth,sev_no_depth,score_no_depth,changed_by_depth,confidence,needs_review
+China_MotorBike_000059.jpg,2.17,0.462,Low,0.3163,Low,0.254,False,0.6826,False
+China_MotorBike_000074.jpg,28.55,0.148,Medium,0.5645,High,0.7429,True,0.8529,False
+China_MotorBike_000091.jpg,4.36,0.103,Medium,0.4472,Medium,0.5947,False,0.5876,False
+China_MotorBike_000125.jpg,53.34,1.0,High,0.94,High,0.9143,False,0.9072,False
+China_MotorBike_000137.jpg,21.63,0.417,High,0.6751,High,0.7857,False,0.8387,False
+China_MotorBike_000160.jpg,18.11,0.215,Medium,0.5844,High,0.7429,True,0.724,False
+China_MotorBike_000166.jpg,7.78,0.518,Medium,0.5128,Medium,0.5106,False,0.7946,False
+China_MotorBike_000195.jpg,25.99,0.921,High,0.9764,High,1.0,False,0.6439,False
+China_MotorBike_000256.jpg,2.08,0.258,Low,0.2529,Low,0.2506,False,0.7932,False
+China_MotorBike_000307.jpg,15.13,0.385,High,0.7554,High,0.9143,False,0.8289,False
+China_MotorBike_000309.jpg,2.13,0.029,Low,0.1855,Low,0.2524,False,0.7867,False
+China_MotorBike_000348.jpg,2.5,0.307,Low,0.2786,Low,0.2665,False,0.7865,False
