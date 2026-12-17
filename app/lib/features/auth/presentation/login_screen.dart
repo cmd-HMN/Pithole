@@ -108,6 +108,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         return;
       }
       ref.read(currentUserIdProvider.notifier).state = user.uid;
+      ref.read(appNotificationsProvider.notifier).push(
+            userId: 'admin-default',
+            title: 'New CNIC Verification Request',
+            body: '${user.name} (${user.email}) uploaded CNIC and DOB for approval.',
+            type: 'new_signup',
+            requiresPopup: true,
+            actionRoute: '/admin/users',
+            actionLabel: 'Review CNIC',
+          );
       setState(() => _loading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

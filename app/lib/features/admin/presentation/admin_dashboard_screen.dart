@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class AdminDashboardScreen extends ConsumerStatefulWidget {
@@ -47,7 +48,10 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     }).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Priority Queue')),
+      appBar: AppBar(
+        title: const Text('Priority Queue'),
+        actions: const [NotificationBellButton()],
+      ),
       body: Column(
         children: [
           Padding(

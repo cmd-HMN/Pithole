@@ -80,6 +80,15 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                         onApprove: u.verificationStatus != 'approved' && !u.isBanned
                             ? () {
                                 ref.read(accountsProvider.notifier).setVerification(u.uid, 'approved');
+                                ref.read(appNotificationsProvider.notifier).push(
+                                      userId: u.uid,
+                                      title: 'Account Approved!',
+                                      body: 'Your CNIC verification has been approved. You can now submit road damage reports.',
+                                      type: 'approved',
+                                      requiresPopup: true,
+                                      actionRoute: '/report/new',
+                                      actionLabel: 'Report Damage',
+                                    );
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(behavior: SnackBarBehavior.floating, content: Text('${u.name} approved.')),
                                 );
@@ -88,6 +97,13 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                         onReject: u.verificationStatus == 'pending'
                             ? () {
                                 ref.read(accountsProvider.notifier).setVerification(u.uid, 'rejected');
+                                ref.read(appNotificationsProvider.notifier).push(
+                                      userId: u.uid,
+                                      title: 'Verification Declined',
+                                      body: 'Your CNIC verification could not be approved. Please contact municipal support.',
+                                      type: 'rejected',
+                                      requiresPopup: true,
+                                    );
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(behavior: SnackBarBehavior.floating, content: Text('${u.name} rejected.')),
                                 );

@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/fullscreen_image_viewer.dart';
+import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -184,7 +185,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider);
     final mode = ref.watch(themeModeProvider);
-    final alerts = ref.watch(notificationsProvider);
+    final allAlerts = ref.watch(appNotificationsProvider);
+    final alerts = user == null ? const <AppNotification>[] : allAlerts.where((n) => n.userId == user.uid).toList();
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -274,21 +276,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             )
           else
             ...alerts.map(
-              (msg) => Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Row(
-                      children: [
-                        Icon(Icons.notifications_active_outlined, color: cs.primary, size: 20),
-                        const SizedBox(width: 12),
-                        Expanded(child: Text(msg)),
-                      ],
+              (n) {
+                final color = notificationColor(n.type, cs);
+                return Column(
+                  children: [
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        backgroundColor: color.withValues(alpha: 0.14),
+                        child: Icon(notificationIcon(n.type), color: color, size: 20),
+                      ),
+                      title: Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800)),
+                      subtitle: Text(n.body),
+                      onTap: () {
+                        ref.read(appNotificationsProvider.notifier).markRead(n.id);
+                        if (n.actionRoute != null) context.push(n.actionRoute!);
+                      },
                     ),
-                  ),
-                  const Divider(height: 1),
-                ],
-              ),
+                    const Divider(height: 1),
+                  ],
+                );
+              },
             ),
           const SizedBox(height: 24),
           SoftButton(

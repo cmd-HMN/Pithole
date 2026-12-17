@@ -133,6 +133,26 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
         ),
       );
       ref.read(reportsProvider.notifier).addReport(report);
+      if (user != null) {
+        ref.read(appNotificationsProvider.notifier).push(
+              userId: user.uid,
+              title: 'Report $id Analyzed',
+              body: '${report.severity.label} severity detected on $_roadType (Priority ${report.priority.score.toStringAsFixed(1)}/100).',
+              type: 'report_analyzed',
+              actionRoute: '/report/$id',
+              actionLabel: 'View Report',
+            );
+      }
+      final isHigh = report.severity.label.toLowerCase() == 'high';
+      ref.read(appNotificationsProvider.notifier).push(
+            userId: 'admin-default',
+            title: isHigh ? 'Urgent High-Severity Hazard' : 'New Damage Report ($id)',
+            body: '${report.severity.label} severity on $_roadType • Priority ${report.priority.score.toStringAsFixed(1)}/100.',
+            type: 'new_report',
+            requiresPopup: isHigh,
+            actionRoute: '/admin/report/$id',
+            actionLabel: 'Inspect Now',
+          );
       if (!mounted) return;
       setState(() => _submitting = false);
       _notify('Analysis complete for $id');

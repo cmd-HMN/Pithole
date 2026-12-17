@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class HomeMapScreen extends ConsumerStatefulWidget {
@@ -29,7 +30,10 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
     final brightness = Theme.of(context).brightness;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Road Damage Map')),
+      appBar: AppBar(
+        title: const Text('Road Damage Map'),
+        actions: const [NotificationBellButton()],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           if (user != null && !user.isApproved) {

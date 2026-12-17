@@ -164,4 +164,53 @@ class ReportsNotifier extends StateNotifier<List<DamageReport>> {
 
 final reportsProvider = StateNotifierProvider<ReportsNotifier, List<DamageReport>>((ref) => ReportsNotifier());
 
-final notificationsProvider = StateProvider<List<String>>((ref) => const []);
+class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
+  NotificationsNotifier() : super(const []);
+
+  void push({
+    required String userId,
+    required String title,
+    required String body,
+    required String type,
+    bool requiresPopup = false,
+    String? actionRoute,
+    String? actionLabel,
+  }) {
+    final item = AppNotification(
+      id: 'ntf-${DateTime.now().microsecondsSinceEpoch}',
+      userId: userId,
+      title: title,
+      body: body,
+      type: type,
+      createdAt: DateTime.now(),
+      requiresPopup: requiresPopup,
+      actionRoute: actionRoute,
+      actionLabel: actionLabel,
+    );
+    state = [item, ...state];
+  }
+
+  void markRead(String id) {
+    state = [
+      for (final n in state)
+        if (n.id == id) n.copyWith(isRead: true, requiresPopup: false) else n,
+    ];
+  }
+
+  void dismissPopup(String id) {
+    state = [
+      for (final n in state)
+        if (n.id == id) n.copyWith(requiresPopup: false, isRead: true) else n,
+    ];
+  }
+
+  void markAllRead(String userId) {
+    state = [
+      for (final n in state)
+        if (n.userId == userId) n.copyWith(isRead: true, requiresPopup: false) else n,
+    ];
+  }
+}
+
+final appNotificationsProvider =
+    StateNotifierProvider<NotificationsNotifier, List<AppNotification>>((ref) => NotificationsNotifier());

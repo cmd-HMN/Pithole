@@ -12,6 +12,47 @@ class StrikeRecord {
   final DateTime issuedAt;
 }
 
+class AppNotification {
+  const AppNotification({
+    required this.id,
+    required this.userId,
+    required this.title,
+    required this.body,
+    required this.type,
+    required this.createdAt,
+    this.isRead = false,
+    this.requiresPopup = false,
+    this.actionRoute,
+    this.actionLabel,
+  });
+
+  final String id;
+  final String userId;
+  final String title;
+  final String body;
+  final String type; // approved | rejected | report_analyzed | assigned | resolved | strike | new_signup | new_report
+  final DateTime createdAt;
+  final bool isRead;
+  final bool requiresPopup;
+  final String? actionRoute;
+  final String? actionLabel;
+
+  AppNotification copyWith({bool? isRead, bool? requiresPopup}) {
+    return AppNotification(
+      id: id,
+      userId: userId,
+      title: title,
+      body: body,
+      type: type,
+      createdAt: createdAt,
+      isRead: isRead ?? this.isRead,
+      requiresPopup: requiresPopup ?? this.requiresPopup,
+      actionRoute: actionRoute,
+      actionLabel: actionLabel,
+    );
+  }
+}
+
 class UserProfile {
   const UserProfile({
     required this.uid,

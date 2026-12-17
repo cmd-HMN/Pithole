@@ -94,12 +94,27 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
             label: 'Save Status & Notify Citizen',
             icon: Icons.check_circle_outline_rounded,
             onPressed: () {
-              final nextStatus = _selectedStatus ?? r.status;
-              ref.read(reportsProvider.notifier).updateStatus(r.id, nextStatus, _remarksCtrl.text.trim());
-              ref.read(notificationsProvider.notifier).state = [
-                'Report ${r.id} updated to $nextStatus',
-                ...ref.read(notificationsProvider),
-              ];
+                    final nextStatus = _selectedStatus ?? r.status;
+                    ref.read(reportsProvider.notifier).updateStatus(r.id, nextStatus, _remarksCtrl.text.trim());
+                    final statusTitle = switch (nextStatus) {
+                      'Assigned' => 'Maintenance Crew Dispatched',
+                      'Resolved' => 'Road Damage Repaired!',
+                      _ => 'Report ${r.id} Updated',
+                    };
+                    final statusBody = switch (nextStatus) {
+                      'Assigned' => 'Your report ${r.id} has been assigned to a repair crew.${_remarksCtrl.text.trim().isNotEmpty ? ' Note: ${_remarksCtrl.text.trim()}' : ''}',
+                      'Resolved' => 'Your report ${r.id} is marked Resolved. Thank you for helping improve local roads!',
+                      _ => 'Report ${r.id} status changed to $nextStatus.',
+                    };
+                    ref.read(appNotificationsProvider.notifier).push(
+                          userId: r.userId,
+                          title: statusTitle,
+                          body: statusBody,
+                          type: nextStatus == 'Resolved' ? 'resolved' : (nextStatus == 'Assigned' ? 'assigned' : 'report_analyzed'),
+                          requiresPopup: nextStatus == 'Assigned' || nextStatus == 'Resolved',
+                          actionRoute: '/report/${r.id}',
+                          actionLabel: 'View Report',
+                        );
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
@@ -152,6 +167,13 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                       final updatedUser = ref.read(accountsProvider.notifier).issueStrike(r.userId, r.id, reason);
                       final strikes = updatedUser?.strikeCount ?? 1;
                       final banned = updatedUser?.isBanned ?? false;
+                      ref.read(appNotificationsProvider.notifier).push(
+                            userId: r.userId,
+                            title: 'Report Rejected',
+                            body: 'Report ${r.id} did not pass verification. Review Account > Strikes for details.',
+                            type: 'strike',
+                            requiresPopup: !banned,
+                          );
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           behavior: SnackBarBehavior.floating,
