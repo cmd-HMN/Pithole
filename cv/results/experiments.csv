@@ -1,9 +1,9 @@
 run_name,experiment_type,model,pretrained,resolution,seed,epochs,params_M,size_MB,val_map50,val_map50_95,val_p,val_r,val_f1,ap_D00,ap_D10,ap_D20,ap_D40,latency_ms_rtx3050,peak_vram_mb,notes
-pretrained_ref_yolo12s_rdd2022,pretrained_zero_shot,yolo12s_rdd2022_hf,RDD2022 (external HF),640,42,0,9.26,18.1,0.9642,0.7177,0.9037,0.9494,0.926,0.9538,0.9437,1.0,0.9594,19.1,77.5,External HF weights (possible RDD2022 split overlap; reference only)
-baseline_ssdlite320_ep5,main_comparison,ssdlite320_mobilenet_v3_large,COCO,320,42,5,2.25,26.2,0.089,0.0303,0.1081,0.1798,0.135,0.1173,0.0519,0.1862,0.0006,4.6,244.0,Local RTX 3050 run (698 train imgs)
-yolo11s_ep5,main_comparison,yolo11s,COCO,640,42,5,9.43,18.3,0.0326,0.0085,0.2,0.0056,0.0109,0.035,0.0376,0.0578,0.0,13.3,130.5,Local RTX 3050 run (698 train imgs)
-rtdetr_l_ep5,main_comparison,rtdetr-l,COCO,640,42,5,32.81,63.2,0.1151,0.0516,0.1429,0.1629,0.1522,0.2205,0.1264,0.1137,0.0,44.4,293.0,Local RTX 3050 run (698 train imgs)
-fasterrcnn_fpnv2_ep5,main_comparison,fasterrcnn_resnet50_fpn_v2,COCO,640,42,5,43.27,494.0,0.3026,0.1177,0.137,0.5955,0.2227,0.3481,0.3884,0.3468,0.1272,127.2,1282.4,Local RTX 3050 run (698 train imgs)
-abl_yolo11s_scratch,ablation,yolo11s,COCO,640,42,5,9.43,18.3,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,13.4,634.1,"pretrained=False, aug=True, imgsz=640"
-abl_yolo11s_no_aug,ablation,yolo11s,COCO,640,42,5,9.43,18.3,0.0691,0.0176,1.0,0.0056,0.0112,0.1339,0.0739,0.0684,0.0,13.5,669.7,"pretrained=True, aug=False, imgsz=640"
-abl_yolo11s_res512,ablation,yolo11s,COCO,512,42,5,9.43,90.5,0.0174,0.0042,0.0194,0.0843,0.0315,0.0156,0.0504,0.0,0.0036,12.0,685.3,"pretrained=True, aug=True, imgsz=512"
+pretrained_ref_yolo12s_rdd2022,pretrained_zero_shot,yolo12s_rdd2022_hf,RDD2022 (external HF),640,42,0,9.26,18.1,0.9642,0.7177,0.9037,0.9494,0.926,0.9538,0.9437,1.0,0.9594,17.8,77.5,External HF weights (possible RDD2022 split overlap; reference only)
+baseline_ssdlite320_ep5,main_comparison,ssdlite320_mobilenet_v3_large,COCO,320,42,5,2.25,26.2,0.089,0.0303,0.1081,0.1798,0.135,0.1173,0.0519,0.1862,0.0006,5.1,244.0,Local RTX 3050 run (698 train imgs)
+yolo11s_ep5,main_comparison,yolo11s,COCO,640,42,5,9.43,18.3,0.0326,0.0085,0.2,0.0056,0.0109,0.035,0.0376,0.0578,0.0,14.6,130.5,Local RTX 3050 run (698 train imgs)
+rtdetr_l_ep5,main_comparison,rtdetr-l,COCO,640,42,5,32.81,63.2,0.1151,0.0516,0.1429,0.1629,0.1522,0.2205,0.1264,0.1137,0.0,46.5,293.0,Local RTX 3050 run (698 train imgs)
+fasterrcnn_fpnv2_ep5,main_comparison,fasterrcnn_resnet50_fpn_v2,COCO,640,42,5,43.27,494.0,0.3026,0.1177,0.137,0.5955,0.2227,0.3481,0.3884,0.3468,0.1272,127.6,1282.4,Local RTX 3050 run (698 train imgs)
+abl_yolo11s_scratch,ablation,yolo11s,COCO,640,42,5,9.43,18.3,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,15.8,634.1,"pretrained=False, aug=True, imgsz=640"
+abl_yolo11s_no_aug,ablation,yolo11s,COCO,640,42,5,9.43,18.3,0.0691,0.0176,1.0,0.0056,0.0112,0.1339,0.0739,0.0684,0.0,17.1,669.7,"pretrained=True, aug=False, imgsz=640"
+abl_yolo11s_res512,ablation,yolo11s,COCO,512,42,5,9.43,90.5,0.0174,0.0042,0.0194,0.0843,0.0315,0.0156,0.0504,0.0,0.0036,13.1,685.3,"pretrained=True, aug=True, imgsz=512"
