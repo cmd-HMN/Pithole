@@ -1,0 +1,26 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'admin';
+    }
+
+    match /reports/{uid}/{reportId}/{fileName} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      // Citizens upload only compressed images (<= 10 MB) or short videos (<= 25 MB) into their own folder.
+      allow write: if isOwner(uid) && (
+        (request.resource.contentType.matches('image/.*') && request.resource.size <= 10 * 1024 * 1024) ||
+        (request.resource.contentType.matches('video/.*') && request.resource.size <= 25 * 1024 * 1024)
+      );
+    }
+  }
+}

@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'admin' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      // Citizens can only create their own profile with role == 'citizen' (prevents self-escalation).
+      allow create: if isOwner(uid)
+        && request.resource.data.role == 'citizen'
+        && request.resource.data.email is string;
+      // Users may update name/fcmToken, never their role.
+      allow update: if isOwner(uid)
+        && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    match /reports/{reportId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'Submitted'
+        && request.resource.data.roadType in ['main road', 'collector', 'street']
+        && request.resource.data.location is latlng
+        && request.resource.data.geohash is string;
+
+      // Only admins (or backend via Admin SDK) may update status/remarks/analysis fields.
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+  }
+}
