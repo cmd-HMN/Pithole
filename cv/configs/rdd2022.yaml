@@ -1,0 +1,11 @@
+path: ../../data/rdd2022
+train: splits/rdd2022_train.txt
+val: splits/rdd2022_val.txt
+test: splits/rdd2022_test.txt
+
+nc: 4
+names:
+  0: D00
+  1: D10
+  2: D20
+  3: D40
