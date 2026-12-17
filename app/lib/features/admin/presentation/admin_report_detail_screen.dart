@@ -109,11 +109,63 @@ class _AdminReportDetailScreenState extends ConsumerState<AdminReportDetailScree
                   ),
                 ),
               );
-              if (nextStatus == 'Resolved' && context.canPop()) {
-                context.pop();
-              }
-            },
-          ),
+                    if (nextStatus == 'Resolved' && context.canPop()) {
+                      context.pop();
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 48,
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                      side: BorderSide(color: Theme.of(context).colorScheme.error, width: 1.4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.flag_outlined, size: 18),
+                    label: const Text('Flag Fake Image (+1 Strike)', style: TextStyle(fontWeight: FontWeight.w600)),
+                    onPressed: () async {
+                      final confirm = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Flag Fake Image'),
+                          content: const Text(
+                            'This will reject the report, remove it from the map, and add 1 strike to the reporter. At 3 strikes the account is automatically banned.',
+                          ),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                            FilledButton(
+                              style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Flag & Strike'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirm != true || !context.mounted) return;
+                      final reason = _remarksCtrl.text.trim().isEmpty
+                          ? 'Flagged as fake or unrelated road image'
+                          : _remarksCtrl.text.trim();
+                      ref.read(reportsProvider.notifier).flagFake(r.id, reason);
+                      final updatedUser = ref.read(accountsProvider.notifier).issueStrike(r.userId, r.id, reason);
+                      final strikes = updatedUser?.strikeCount ?? 1;
+                      final banned = updatedUser?.isBanned ?? false;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          content: Text(
+                            banned
+                                ? 'Report rejected. Strike $strikes/3 issued — account banned.'
+                                : 'Report rejected. Strike $strikes/3 issued to reporter.',
+                          ),
+                        ),
+                      );
+                      if (context.canPop()) context.pop();
+                    },
+                  ),
+                ),
         ],
       ),
     );

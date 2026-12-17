@@ -69,8 +69,13 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
   }
 
   Future<void> _submit() async {
-    if (ref.read(offlineModeProvider)) {
-      _notify('No internet connection. Reconnect and try again.', isError: true, retry: _submit);
+    final user = ref.read(currentUserProvider);
+    if (user != null && user.isBanned) {
+      _notify('Your account is suspended and cannot submit reports.', isError: true);
+      return;
+    }
+    if (user != null && !user.isApproved) {
+      _notify('Your CNIC verification is pending admin approval.', isError: true);
       return;
     }
     if (_imageBytes == null) {
@@ -80,7 +85,6 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
 
     setState(() => _submitting = true);
     final api = ref.read(apiClientProvider);
-    final user = ref.read(currentUserProvider);
 
     try {
       final data = await api.analyzeUploadedPhoto(

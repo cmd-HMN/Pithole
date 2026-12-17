@@ -1,8 +1,10 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:road_damage_app/core/state/app_providers.dart';
 import 'package:road_damage_app/core/theme/app_theme.dart';
 import 'package:road_damage_app/core/utils/geohash.dart';
 import 'package:road_damage_app/core/widgets/soft_widgets.dart';
@@ -74,5 +76,37 @@ void main() {
     await tester.tap(find.text('Skip'));
     await tester.pumpAndSettle();
     expect(find.text('Pithole Road Intelligence'), findsOneWidget);
+  });
+
+  test('Default admin login, CNIC pending approval, and 3-strike auto-ban work', () {
+    final notifier = AccountsNotifier();
+    final (admin, adminErr) = notifier.authenticate('admin@gmail.com', '123456789900900');
+    expect(adminErr, isNull);
+    expect(admin?.isAdmin, isTrue);
+
+    final (citizen, regErr) = notifier.registerCitizen(
+      name: 'Ali',
+      email: 'ali@example.com',
+      password: 'password123',
+      dateOfBirth: DateTime(2000, 5, 10),
+      cnicImageBytes: Uint8List.fromList([1, 2, 3]),
+    );
+    expect(regErr, isNull);
+    expect(citizen!.isApproved, isFalse);
+
+    notifier.setVerification(citizen.uid, 'approved');
+    expect(notifier.state.firstWhere((u) => u.uid == citizen.uid).isApproved, isTrue);
+
+    notifier.issueStrike(citizen.uid, 'ISB-1', 'Fake photo 1');
+    notifier.issueStrike(citizen.uid, 'ISB-2', 'Fake photo 2');
+    expect(notifier.state.firstWhere((u) => u.uid == citizen.uid).isBanned, isFalse);
+
+    final afterThird = notifier.issueStrike(citizen.uid, 'ISB-3', 'Fake photo 3');
+    expect(afterThird?.strikeCount, 3);
+    expect(afterThird?.isBanned, isTrue);
+
+    final (blocked, blockErr) = notifier.authenticate('ali@example.com', 'password123');
+    expect(blocked, isNull);
+    expect(blockErr, contains('suspended'));
   });
 }

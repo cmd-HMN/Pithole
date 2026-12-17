@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/admin/presentation/admin_dashboard_screen.dart';
 import '../../features/admin/presentation/admin_report_detail_screen.dart';
+import '../../features/admin/presentation/admin_users_screen.dart';
 import '../../features/analysis/presentation/analysis_result_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/history/presentation/my_reports_screen.dart';
@@ -22,7 +23,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     initialLocation: onboarded ? '/login' : '/onboarding',
     redirect: (context, state) {
       final loc = state.matchedLocation;
-      if (user == null) {
+      if (user == null || user.isBanned) {
         if (loc == '/onboarding' || loc == '/login') return null;
         return '/login';
       }
@@ -49,6 +50,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state, child) => _AdminShell(location: state.matchedLocation, child: child),
         routes: [
           GoRoute(path: '/admin', builder: (_, __) => const AdminDashboardScreen()),
+          GoRoute(path: '/admin/users', builder: (_, __) => const AdminUsersScreen()),
           GoRoute(path: '/admin/profile', builder: (_, __) => const ProfileScreen()),
         ],
       ),
@@ -94,14 +96,19 @@ class _AdminShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final idx = location.contains('/profile') ? 1 : 0;
+    final idx = location.contains('/users') ? 1 : (location.contains('/profile') ? 2 : 0);
     return Scaffold(
       body: child,
       bottomNavigationBar: NavigationBar(
         selectedIndex: idx,
-        onDestinationSelected: (i) => context.go(i == 1 ? '/admin/profile' : '/admin'),
+        onDestinationSelected: (i) => context.go(switch (i) {
+          1 => '/admin/users',
+          2 => '/admin/profile',
+          _ => '/admin',
+        }),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Priority Queue'),
+          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Queue'),
+          NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Users'),
           NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profile'),
         ],
       ),

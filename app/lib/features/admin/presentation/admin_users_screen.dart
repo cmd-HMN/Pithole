@@ -1,0 +1,219 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/models/app_models.dart';
+import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/fullscreen_image_viewer.dart';
+import '../../../core/widgets/soft_widgets.dart';
+
+class AdminUsersScreen extends ConsumerStatefulWidget {
+  const AdminUsersScreen({super.key});
+
+  @override
+  ConsumerState<AdminUsersScreen> createState() => _AdminUsersScreenState();
+}
+
+class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
+  String _tab = 'Pending'; // Pending | Approved | Banned
+
+  String _formatDob(DateTime? d) {
+    if (d == null) return 'Not provided';
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final citizens = ref.watch(accountsProvider).where((u) => !u.isAdmin).toList();
+    final pending = citizens.where((u) => u.verificationStatus == 'pending' && !u.isBanned).toList();
+    final approved = citizens.where((u) => u.verificationStatus == 'approved' && !u.isBanned).toList();
+    final banned = citizens.where((u) => u.isBanned).toList();
+
+    final list = switch (_tab) {
+      'Approved' => approved,
+      'Banned' => banned,
+      _ => pending,
+    };
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Citizen Accounts')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: SegmentedButton<String>(
+              segments: [
+                ButtonSegment(value: 'Pending', label: Text('Pending (${pending.length})')),
+                ButtonSegment(value: 'Approved', label: Text('Verified (${approved.length})')),
+                ButtonSegment(value: 'Banned', label: Text('Banned (${banned.length})')),
+              ],
+              selected: {_tab},
+              onSelectionChanged: (s) => setState(() => _tab = s.first),
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: list.isEmpty
+                ? StateView(
+                    kind: ViewStateKind.empty,
+                    title: 'No $_tab accounts',
+                    subtitle: _tab == 'Pending'
+                        ? 'New citizen CNIC registrations awaiting approval will appear here.'
+                        : 'Accounts in this category will appear here.',
+                  )
+                : ListView.separated(
+                    itemCount: list.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final u = list[i];
+                      return _UserRow(
+                        user: u,
+                        dobText: _formatDob(u.dateOfBirth),
+                        accent: cs.primary,
+                        onViewCnic: u.cnicImageBytes == null
+                            ? null
+                            : () => showFullscreenImage(
+                                  context,
+                                  title: '${u.name} • CNIC',
+                                  imageBytes: u.cnicImageBytes,
+                                ),
+                        onApprove: u.verificationStatus != 'approved' && !u.isBanned
+                            ? () {
+                                ref.read(accountsProvider.notifier).setVerification(u.uid, 'approved');
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(behavior: SnackBarBehavior.floating, content: Text('${u.name} approved.')),
+                                );
+                              }
+                            : null,
+                        onReject: u.verificationStatus == 'pending'
+                            ? () {
+                                ref.read(accountsProvider.notifier).setVerification(u.uid, 'rejected');
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(behavior: SnackBarBehavior.floating, content: Text('${u.name} rejected.')),
+                                );
+                              }
+                            : null,
+                        onToggleBan: () {
+                          final nextBan = !u.isBanned;
+                          ref.read(accountsProvider.notifier).setBanned(u.uid, nextBan);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              content: Text(nextBan ? '${u.name} banned.' : '${u.name} unbanned.'),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UserRow extends StatelessWidget {
+  const _UserRow({
+    required this.user,
+    required this.dobText,
+    required this.accent,
+    this.onViewCnic,
+    this.onApprove,
+    this.onReject,
+    required this.onToggleBan,
+  });
+
+  final UserProfile user;
+  final String dobText;
+  final Color accent;
+  final VoidCallback? onViewCnic;
+  final VoidCallback? onApprove;
+  final VoidCallback? onReject;
+  final VoidCallback onToggleBan;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 22,
+                backgroundColor: user.isBanned ? cs.error : accent,
+                backgroundImage: user.avatarBytes != null ? MemoryImage(user.avatarBytes!) : null,
+                child: user.avatarBytes == null
+                    ? const Icon(Icons.person, color: Colors.white, size: 22)
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(user.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    Text(user.email, style: const TextStyle(fontSize: 13)),
+                    const SizedBox(height: 2),
+                    Text(
+                      'DOB: $dobText  •  Strikes: ${user.strikeCount}/3',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: user.strikeCount >= 3 ? cs.error : null,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (user.cnicImageBytes != null)
+                GestureDetector(
+                  onTap: onViewCnic,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(user.cnicImageBytes!, width: 64, height: 42, fit: BoxFit.cover),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (onViewCnic != null)
+                OutlinedButton.icon(
+                  onPressed: onViewCnic,
+                  icon: const Icon(Icons.badge_outlined, size: 16),
+                  label: const Text('View CNIC'),
+                ),
+              if (onApprove != null)
+                FilledButton.icon(
+                  onPressed: onApprove,
+                  icon: const Icon(Icons.check, size: 16),
+                  label: const Text('Approve'),
+                ),
+              if (onReject != null)
+                OutlinedButton.icon(
+                  onPressed: onReject,
+                  icon: const Icon(Icons.close, size: 16),
+                  label: const Text('Reject'),
+                ),
+              OutlinedButton.icon(
+                onPressed: onToggleBan,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: user.isBanned ? Colors.green.shade700 : cs.error,
+                ),
+                icon: Icon(user.isBanned ? Icons.lock_open_rounded : Icons.block_rounded, size: 16),
+                label: Text(user.isBanned ? 'Unban' : 'Ban Account'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

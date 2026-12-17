@@ -1,23 +1,77 @@
 import 'dart:typed_data';
 
+class StrikeRecord {
+  const StrikeRecord({
+    required this.reportId,
+    required this.reason,
+    required this.issuedAt,
+  });
+
+  final String reportId;
+  final String reason;
+  final DateTime issuedAt;
+}
+
 class UserProfile {
   const UserProfile({
     required this.uid,
     required this.name,
     required this.email,
     required this.role,
+    this.password = '',
     this.fcmToken,
     this.avatarBytes,
+    this.dateOfBirth,
+    this.cnicImageBytes,
+    this.verificationStatus = 'approved',
+    this.strikes = const [],
+    this.isBanned = false,
   });
 
   final String uid;
   final String name;
   final String email;
   final String role; // 'citizen' | 'admin'
+  final String password;
   final String? fcmToken;
   final Uint8List? avatarBytes;
+  final DateTime? dateOfBirth;
+  final Uint8List? cnicImageBytes;
+  final String verificationStatus; // 'pending' | 'approved' | 'rejected'
+  final List<StrikeRecord> strikes;
+  final bool isBanned;
 
   bool get isAdmin => role == 'admin';
+  bool get isApproved => isAdmin || verificationStatus == 'approved';
+  int get strikeCount => strikes.length;
+
+  UserProfile copyWith({
+    String? name,
+    String? email,
+    String? password,
+    String? fcmToken,
+    Uint8List? avatarBytes,
+    DateTime? dateOfBirth,
+    Uint8List? cnicImageBytes,
+    String? verificationStatus,
+    List<StrikeRecord>? strikes,
+    bool? isBanned,
+  }) {
+    return UserProfile(
+      uid: uid,
+      name: name ?? this.name,
+      email: email ?? this.email,
+      role: role,
+      password: password ?? this.password,
+      fcmToken: fcmToken ?? this.fcmToken,
+      avatarBytes: avatarBytes ?? this.avatarBytes,
+      dateOfBirth: dateOfBirth ?? this.dateOfBirth,
+      cnicImageBytes: cnicImageBytes ?? this.cnicImageBytes,
+      verificationStatus: verificationStatus ?? this.verificationStatus,
+      strikes: strikes ?? this.strikes,
+      isBanned: isBanned ?? this.isBanned,
+    );
+  }
 }
 
 class DetectionBox {
@@ -89,6 +143,7 @@ class DamageReport {
     this.severity = const SeverityInfo(label: 'Low', score: 0.0, confidence: 0.0, needsManualReview: true),
     this.priority = const PriorityInfo(score: 0.0, reasoning: 'Pending prioritization', suggestedAction: 'Inspect'),
     this.adminRemarks = '',
+    this.isFlaggedFake = false,
   });
 
   final String id;
@@ -110,6 +165,9 @@ class DamageReport {
   final SeverityInfo severity;
   final PriorityInfo priority;
   final String adminRemarks;
+  final bool isFlaggedFake;
+
+  bool get isLegit => !isFlaggedFake && status != 'Rejected';
 
   DamageReport copyWith({
     String? status,
@@ -119,6 +177,7 @@ class DamageReport {
     double? areaPercent,
     double? depthScore,
     List<DetectionBox>? detections,
+    bool? isFlaggedFake,
   }) {
     return DamageReport(
       id: id,
@@ -133,12 +192,14 @@ class DamageReport {
       annotatedImageUrl: annotatedImageUrl,
       depthImageUrl: depthImageUrl,
       reportPdfUrl: reportPdfUrl,
+      localImageBytes: localImageBytes,
       detections: detections ?? this.detections,
       areaPercent: areaPercent ?? this.areaPercent,
       depthScore: depthScore ?? this.depthScore,
       severity: severity ?? this.severity,
       priority: priority ?? this.priority,
       adminRemarks: adminRemarks ?? this.adminRemarks,
+      isFlaggedFake: isFlaggedFake ?? this.isFlaggedFake,
     );
   }
 }

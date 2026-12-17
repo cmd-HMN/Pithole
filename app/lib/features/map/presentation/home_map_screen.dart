@@ -21,37 +21,44 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final offline = ref.watch(offlineModeProvider);
-    final allReports = ref.watch(reportsProvider);
+    final user = ref.watch(currentUserProvider);
+    final legitReports = ref.watch(reportsProvider).where((r) => r.isLegit).toList();
     final filtered = _severityFilter == 'All'
-        ? allReports
-        : allReports.where((r) => r.severity.label.toLowerCase() == _severityFilter.toLowerCase()).toList();
+        ? legitReports
+        : legitReports.where((r) => r.severity.label.toLowerCase() == _severityFilter.toLowerCase()).toList();
     final brightness = Theme.of(context).brightness;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Road Damage Map'),
-        actions: [
-          IconButton(
-            tooltip: 'Toggle Offline Simulation',
-            icon: Icon(offline ? Icons.wifi_off_rounded : Icons.wifi_rounded),
-            onPressed: () => ref.read(offlineModeProvider.notifier).state = !offline,
-          ),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Road Damage Map')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/report/new'),
+        onPressed: () {
+          if (user != null && !user.isApproved) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                behavior: SnackBarBehavior.floating,
+                content: Text('Your CNIC verification is pending admin approval.'),
+              ),
+            );
+            return;
+          }
+          context.push('/report/new');
+        },
         icon: const Icon(Icons.add_a_photo_rounded),
         label: const Text('Report Damage'),
       ),
       body: Column(
         children: [
-          if (offline)
+          if (user != null && !user.isApproved)
             Container(
               width: double.infinity,
               color: Colors.amber.shade800,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: const Text('Offline mode — map tiles paused; cached reports shown.', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+              child: Text(
+                user.verificationStatus == 'rejected'
+                    ? 'CNIC verification rejected. Contact municipal support.'
+                    : 'CNIC verification pending admin approval — reporting unlocks once approved.',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
+              ),
             ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -72,45 +79,39 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
             ),
           ),
           Expanded(
-            child: filtered.isEmpty
-                ? const StateView(
-                    kind: ViewStateKind.empty,
-                    title: 'No reports match this severity filter',
-                    subtitle: 'Try selecting All or submit a new road damage report.',
-                  )
-                : FlutterMap(
-                    options: const MapOptions(
-                      initialCenter: LatLng(33.6844, 73.0479),
-                      initialZoom: 11.5,
-                    ),
-                    children: [
-                      TileLayer(
-                        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                        userAgentPackageName: 'pk.edu.comsats.pithole',
+            child: FlutterMap(
+              options: const MapOptions(
+                initialCenter: LatLng(33.6844, 73.0479),
+                initialZoom: 11.5,
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'pk.edu.comsats.pithole',
+                ),
+                MarkerLayer(
+                  markers: filtered.map((r) {
+                    final color = AppColors.severityColor(r.severity.label, brightness);
+                    return Marker(
+                      point: LatLng(r.latitude, r.longitude),
+                      width: 44,
+                      height: 44,
+                      child: GestureDetector(
+                        onTap: () => _showPreviewSheet(context, r),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: color,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.5),
+                          ),
+                          child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 22),
+                        ),
                       ),
-                      MarkerLayer(
-                        markers: filtered.map((r) {
-                          final color = AppColors.severityColor(r.severity.label, brightness);
-                          return Marker(
-                            point: LatLng(r.latitude, r.longitude),
-                            width: 44,
-                            height: 44,
-                            child: GestureDetector(
-                              onTap: () => _showPreviewSheet(context, r),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: color,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 2.5),
-                                ),
-                                child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 22),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                  ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
           ),
         ],
       ),
