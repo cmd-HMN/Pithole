@@ -1,0 +1,150 @@
+"""Unit and API tests for FastAPI endpoints, LangGraph agent, Overpass fallback, Groq validator, and PDF."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from fastapi.testclient import TestClient
+
+from backend.app.agent.graph import build_prioritization_graph, validate_llm_numbers
+from backend.app.agent.tools import (
+    compute_priority_formula,
+    encode_geohash,
+    filter_nearby_and_duplicates,
+    geohash_neighbors,
+    haversine_m,
+)
+from backend.app.auth import AuthUser, get_current_user
+from backend.app.cv_pipeline.pipeline import AnalysisResult, DetectionItem
+from backend.app.cv_pipeline.severity import SeverityResult
+from backend.app.main import app, get_firebase, get_pipeline
+from backend.app.pdf_generator import generate_repair_report_pdf
+
+
+class FakeFirebase:
+    def __init__(self) -> None:
+        self.reports = {
+            "rep-1": {
+                "id": "rep-1",
+                "userId": "user-1",
+                "imageUrl": "https://example.com/pothole.jpg",
+                "location": {"latitude": 33.6844, "longitude": 73.0479},
+                "geohash": encode_geohash(33.6844, 73.0479, 7),
+                "roadType": "main road",
+                "status": "Submitted",
+                "createdAt": datetime.now(timezone.utc).isoformat(),
+                "detections": [{"class": "D40", "bbox": [10, 10, 80, 80], "confidence": 0.89}],
+                "areaPercent": 12.5,
+                "depthScore": 0.82,
+                "severity": {"label": "High", "score": 0.88, "confidence": 0.89, "needsManualReview": False},
+            },
+            "rep-nearby": {
+                "id": "rep-nearby",
+                "userId": "user-2",
+                "location": {"latitude": 33.68445, "longitude": 73.04795},
+                "geohash": encode_geohash(33.68445, 73.04795, 7),
+                "roadType": "main road",
+                "createdAt": datetime.now(timezone.utc).isoformat(),
+                "detections": [{"class": "D40", "bbox": [10, 10, 80, 80], "confidence": 0.85}],
+            },
+        }
+        self.notified: list[dict] = []
+
+    def get_report(self, rid: str):
+        return self.reports.get(rid)
+
+    def update_report(self, rid: str, payload: dict):
+        self.reports[rid].update(payload)
+
+    def query_reports_by_geohash_prefixes(self, prefixes: list[str]):
+        return list(self.reports.values())
+
+    def get_user_fcm_token(self, uid: str):
+        return "fake-fcm-token"
+
+    def upload_bytes(self, blob_path: str, content: bytes, content_type: str) -> str:
+        return f"https://storage.fake/{blob_path}"
+
+    def download_bytes(self, url: str) -> bytes:
+        return b"\xff\xd8\xff\xd9"
+
+    def send_fcm_notification(self, token, title, body, data) -> bool:
+        self.notified.append({"token": token, "title": title, "body": body, "data": data})
+        return True
+
+
+class FakePipeline:
+    def analyze(self, source: bytes) -> AnalysisResult:
+        return AnalysisResult(
+            detections=[DetectionItem("D40", [10.0, 20.0, 120.0, 130.0], 0.91)],
+            area_percent=11.2,
+            depth_score=0.75,
+            severity=SeverityResult("High", 0.82, 0.91, False, 0.75, 0.75, 1.0),
+            annotated_jpeg=b"\xff\xd8\xff\xd9",
+            depth_jpeg=b"\xff\xd8\xff\xd9",
+            timings_ms={"total_ms": 120.0},
+            peak_vram_mb=220.0,
+        )
+
+
+def test_priority_formula_exact():
+    res = compute_priority_formula(severity_score=0.8, road_type="main road", nearby_count=5, days_unresolved=30, sensitive_poi_l=1)
+    assert res["P"] == 92.0  # 100*(0.32 + 0.20 + 0.20 + 0.10 + 0.10)
+
+
+def test_geohash_and_duplicate_detection():
+    gh = encode_geohash(33.6844, 73.0479, 7)
+    assert len(gh) == 7
+    assert gh in geohash_neighbors(33.6844, 73.0479, 7)
+    assert haversine_m(33.6844, 73.0479, 33.68445, 73.04795) < 10.0
+
+    fb = FakeFirebase()
+    nearby, is_dup, dup_of = filter_nearby_and_duplicates(fb.reports["rep-1"], list(fb.reports.values()))
+    assert len(nearby) == 1 and is_dup and dup_of == "rep-nearby"
+
+
+def test_langgraph_rejects_hallucinated_llm_numbers():
+    fb = FakeFirebase()
+    # Deliberately hallucinates wrong priority score 99.99 instead of computed score
+    graph = build_prioritization_graph(
+        load_report_fn=fb.get_report,
+        query_nearby_fn=fb.query_reports_by_geohash_prefixes,
+        overpass_fn=lambda lat, lon: (1, False),
+        llm_draft_fn=lambda state: ("Priority score is 99.99 due to huge damage.", "Fix now."),
+    )
+    out = graph.invoke({"report_id": "rep-1"})
+    assert "99.99" not in out["reasoning"]
+    assert f"{out['formula']['P']:.2f}" in out["reasoning"]
+    assert validate_llm_numbers(out["reasoning"], out["formula"], 12.5)
+
+
+def test_pdf_generator_outputs_valid_pdf():
+    fb = FakeFirebase()
+    rep = {**fb.reports["rep-1"], "priority": {"score": 76.4, "reasoning": "High pothole severity.", "suggestedAction": "Patch within 24h.", "nearbyCount": 1}}
+    pdf = generate_repair_report_pdf(rep)
+    assert pdf.startswith(b"%PDF-1.") and len(pdf) > 1500
+
+
+def test_fastapi_endpoints_and_auth():
+    client = TestClient(app)
+    assert client.get("/health").status_code == 200
+    assert client.post("/analyze", json={"reportId": "rep-1"}).status_code == 401
+
+    fb = FakeFirebase()
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(uid="user-1", role="citizen")
+    app.dependency_overrides[get_firebase] = lambda: fb
+    app.dependency_overrides[get_pipeline] = lambda: FakePipeline()
+    try:
+        r_an = client.post("/analyze", json={"reportId": "rep-1"})
+        assert r_an.status_code == 200
+        assert r_an.json()["severity"]["label"] == "High"
+        assert len(fb.notified) == 1
+
+        r_pri = client.post("/prioritize", json={"reportId": "rep-1"})
+        assert r_pri.status_code == 200
+        assert r_pri.json()["priorityScore"] > 50.0
+
+        r_pdf = client.get("/report/rep-1")
+        assert r_pdf.status_code == 200 and r_pdf.content.startswith(b"%PDF-1.")
+    finally:
+        app.dependency_overrides.clear()
