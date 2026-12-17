@@ -12,7 +12,7 @@ const String _defaultAdminEmail = String.fromEnvironment(
 );
 const String _defaultAdminPassword = String.fromEnvironment(
   'DEFAULT_ADMIN_PASSWORD',
-  defaultValue: '123456789900900',
+  defaultValue: '12345678900900',
 );
 
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);

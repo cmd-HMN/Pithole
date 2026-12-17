@@ -80,7 +80,7 @@ void main() {
 
   test('Default admin login, CNIC pending approval, and 3-strike auto-ban work', () {
     final notifier = AccountsNotifier();
-    final (admin, adminErr) = notifier.authenticate('admin@gmail.com', '123456789900900');
+    final (admin, adminErr) = notifier.authenticate('admin@gmail.com', '12345678900900');
     expect(adminErr, isNull);
     expect(admin?.isAdmin, isTrue);
 
