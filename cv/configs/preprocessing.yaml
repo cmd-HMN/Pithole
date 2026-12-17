@@ -1,0 +1,17 @@
+preprocessing:
+  imgsz: 640
+  pad_value: 114
+  color_space: RGB
+  exif_transpose: true
+
+augmentation:
+  horizontal_flip_p: 0.5
+  vertical_flip_p: 0.0
+  rotate_90_p: 0.0
+  max_small_rotation_deg: 5
+  scale_range: [0.85, 1.15]
+  brightness_contrast_p: 0.4
+  hsv_jitter_p: 0.4
+  blur_p: 0.15
+  close_mosaic_epochs: 10
+  min_box_visibility: 0.25

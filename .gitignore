@@ -1,5 +1,6 @@
 # Private planning docs & project PDFs (never committed)
 d/
+.agents/
 
 # Secrets & environment files
 .env
