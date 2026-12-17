@@ -85,8 +85,68 @@ class ApiClient {
           if (isFlaggedFake != null) 'isFlaggedFake': isFlaggedFake,
         },
       );
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> fetchLiveAccounts() async {
+    try {
+      final res = await dio.get<Map<String, dynamic>>('/live/accounts');
+      final list = (res.data?['accounts'] as List?) ?? const [];
+      return list.whereType<Map<String, dynamic>>().toList();
     } catch (_) {
-      // Offline/local fallback keeps state updated locally.
+      return const [];
     }
+  }
+
+  Future<void> upsertLiveAccount(Map<String, dynamic> data) async {
+    try {
+      await dio.post<Map<String, dynamic>>('/live/accounts', data: data);
+    } catch (_) {}
+  }
+
+  Future<void> patchLiveAccount(String uid, Map<String, dynamic> data) async {
+    try {
+      await dio.patch<Map<String, dynamic>>('/live/accounts/$uid', data: data);
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> fetchLiveNotifications() async {
+    try {
+      final res = await dio.get<Map<String, dynamic>>('/live/notifications');
+      final list = (res.data?['notifications'] as List?) ?? const [];
+      return list.whereType<Map<String, dynamic>>().toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> createLiveNotification(Map<String, dynamic> data) async {
+    try {
+      await dio.post<Map<String, dynamic>>('/live/notifications', data: data);
+    } catch (_) {}
+  }
+
+  Future<void> patchLiveNotification(String id, Map<String, dynamic> data) async {
+    try {
+      await dio.patch<Map<String, dynamic>>('/live/notifications/$id', data: data);
+    } catch (_) {}
+  }
+
+  Future<void> deleteLiveNotification(String id) async {
+    try {
+      await dio.delete<Map<String, dynamic>>('/live/notifications/$id');
+    } catch (_) {}
+  }
+
+  Future<void> markAllLiveNotificationsRead(String userId) async {
+    try {
+      await dio.post<Map<String, dynamic>>('/live/notifications/user/$userId/read-all');
+    } catch (_) {}
+  }
+
+  Future<void> clearLiveNotificationsForUser(String userId) async {
+    try {
+      await dio.delete<Map<String, dynamic>>('/live/notifications/user/$userId');
+    } catch (_) {}
   }
 }

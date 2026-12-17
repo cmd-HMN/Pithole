@@ -42,6 +42,8 @@ _pipeline: RoadDamageCVPipeline | None = None
 _pdf_cache: dict[str, bytes] = {}
 _artifact_cache: dict[str, dict[str, bytes]] = {}
 _live_reports: dict[str, dict[str, Any]] = {}
+_live_accounts: dict[str, dict[str, Any]] = {}
+_live_notifications: list[dict[str, Any]] = []
 
 
 def get_firebase() -> FirebaseService:
@@ -313,6 +315,79 @@ async def update_live_report(report_id: str, payload: dict[str, Any] = Body(...)
         if key in payload:
             rec[key] = payload[key]
     return rec
+
+
+@app.get("/live/accounts")
+async def list_live_accounts() -> dict[str, Any]:
+    return {"accounts": list(reversed(_live_accounts.values()))}
+
+
+@app.post("/live/accounts")
+async def upsert_live_account(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    uid = str(payload.get("uid", "")).strip()
+    if not uid:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="uid required.")
+    _live_accounts[uid] = payload
+    return payload
+
+
+@app.patch("/live/accounts/{uid}")
+async def patch_live_account(uid: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    rec = _live_accounts.get(uid)
+    if not rec:
+        rec = {"uid": uid}
+        _live_accounts[uid] = rec
+    for key in ("name", "email", "avatarBase64", "verificationStatus", "strikes", "isBanned"):
+        if key in payload:
+            rec[key] = payload[key]
+    return rec
+
+
+@app.get("/live/notifications")
+async def list_live_notifications() -> dict[str, Any]:
+    return {"notifications": _live_notifications}
+
+
+@app.post("/live/notifications")
+async def create_live_notification(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    nid = str(payload.get("id", "")).strip()
+    if nid and not any(n.get("id") == nid for n in _live_notifications):
+        _live_notifications.insert(0, payload)
+    return payload
+
+
+@app.patch("/live/notifications/{nid}")
+async def patch_live_notification(nid: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    for n in _live_notifications:
+        if n.get("id") == nid:
+            for key in ("isRead", "requiresPopup"):
+                if key in payload:
+                    n[key] = payload[key]
+            return n
+    return {"id": nid}
+
+
+@app.delete("/live/notifications/{nid}")
+async def delete_live_notification(nid: str) -> dict[str, Any]:
+    global _live_notifications
+    _live_notifications = [n for n in _live_notifications if n.get("id") != nid]
+    return {"deleted": nid}
+
+
+@app.post("/live/notifications/user/{user_id}/read-all")
+async def read_all_live_notifications(user_id: str) -> dict[str, Any]:
+    for n in _live_notifications:
+        if n.get("userId") == user_id:
+            n["isRead"] = True
+            n["requiresPopup"] = False
+    return {"ok": True}
+
+
+@app.delete("/live/notifications/user/{user_id}")
+async def clear_user_live_notifications(user_id: str) -> dict[str, Any]:
+    global _live_notifications
+    _live_notifications = [n for n in _live_notifications if n.get("userId") != user_id]
+    return {"cleared": user_id}
 
 
 @app.get("/artifacts/{report_id}/{kind}")

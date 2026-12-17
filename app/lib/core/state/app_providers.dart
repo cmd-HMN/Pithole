@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -16,22 +17,93 @@ const String _defaultAdminPassword = String.fromEnvironment(
   defaultValue: '12345678900900',
 );
 
+const UserProfile _defaultAdminUser = UserProfile(
+  uid: 'admin-default',
+  name: 'Municipal Admin',
+  email: _defaultAdminEmail,
+  role: 'admin',
+  password: _defaultAdminPassword,
+  verificationStatus: 'approved',
+);
+
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
 final onboardingDoneProvider = StateProvider<bool>((ref) => false);
 
 class AccountsNotifier extends StateNotifier<List<UserProfile>> {
-  AccountsNotifier()
-      : super(const [
-          UserProfile(
-            uid: 'admin-default',
-            name: 'Municipal Admin',
-            email: _defaultAdminEmail,
-            role: 'admin',
-            password: _defaultAdminPassword,
-            verificationStatus: 'approved',
-          ),
-        ]);
+  AccountsNotifier([this._api]) : super(const [_defaultAdminUser]) {
+    if (_api != null) {
+      syncFromBackend();
+      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => syncFromBackend());
+    }
+  }
+
+  final ApiClient? _api;
+  Timer? _pollTimer;
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Map<String, dynamic> _toJson(UserProfile u) => {
+        'uid': u.uid,
+        'name': u.name,
+        'email': u.email,
+        'role': u.role,
+        'password': u.password,
+        'dateOfBirth': u.dateOfBirth?.toIso8601String(),
+        'cnicBase64': u.cnicImageBytes != null ? base64Encode(u.cnicImageBytes!) : null,
+        'avatarBase64': u.avatarBytes != null ? base64Encode(u.avatarBytes!) : null,
+        'verificationStatus': u.verificationStatus,
+        'isBanned': u.isBanned,
+        'strikes': u.strikes
+            .map((s) => {'reportId': s.reportId, 'reason': s.reason, 'issuedAt': s.issuedAt.toIso8601String()})
+            .toList(),
+      };
+
+  UserProfile _fromJson(Map<String, dynamic> m) {
+    final cnicB64 = m['cnicBase64'] as String?;
+    final avatarB64 = m['avatarBase64'] as String?;
+    final strikesRaw = (m['strikes'] as List?) ?? const [];
+    final strikes = strikesRaw.whereType<Map<String, dynamic>>().map((s) {
+      return StrikeRecord(
+        reportId: (s['reportId'] ?? '').toString(),
+        reason: (s['reason'] ?? '').toString(),
+        issuedAt: DateTime.tryParse((s['issuedAt'] ?? '').toString()) ?? DateTime.now(),
+      );
+    }).toList();
+    return UserProfile(
+      uid: (m['uid'] ?? '').toString(),
+      name: (m['name'] ?? 'User').toString(),
+      email: (m['email'] ?? '').toString(),
+      role: (m['role'] ?? 'citizen').toString(),
+      password: (m['password'] ?? '').toString(),
+      dateOfBirth: DateTime.tryParse((m['dateOfBirth'] ?? '').toString()),
+      cnicImageBytes: (cnicB64 != null && cnicB64.isNotEmpty) ? base64Decode(cnicB64) : null,
+      avatarBytes: (avatarB64 != null && avatarB64.isNotEmpty) ? base64Decode(avatarB64) : null,
+      verificationStatus: (m['verificationStatus'] ?? 'pending').toString(),
+      strikes: strikes,
+      isBanned: (m['isBanned'] as bool?) ?? false,
+    );
+  }
+
+  Future<void> syncFromBackend() async {
+    final api = _api;
+    if (api == null) return;
+    final raw = await api.fetchLiveAccounts();
+    if (!mounted || raw.isEmpty) return;
+    final remote = raw.map(_fromJson).where((u) => u.uid.isNotEmpty).toList();
+    final remoteIds = remote.map((u) => u.uid).toSet();
+    final hasAdmin = remoteIds.contains(_defaultAdminUser.uid);
+    final localOnly = state.where((u) => !remoteIds.contains(u.uid) && u.uid != _defaultAdminUser.uid).toList();
+    state = [
+      if (!hasAdmin) _defaultAdminUser,
+      ...remote,
+      ...localOnly,
+    ];
+  }
 
   (UserProfile?, String?) authenticate(String email, String password) {
     final normalized = email.trim().toLowerCase();
@@ -71,6 +143,7 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
       verificationStatus: 'pending',
     );
     state = [user, ...state];
+    _api?.upsertLiveAccount(_toJson(user));
     return (user, null);
   }
 
@@ -87,6 +160,11 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
         else
           u,
     ];
+    _api?.patchLiveAccount(uid, {
+      if (name != null) 'name': name,
+      if (email != null) 'email': email,
+      if (avatarBytes != null) 'avatarBase64': base64Encode(avatarBytes),
+    });
   }
 
   void setVerification(String uid, String status) {
@@ -94,6 +172,7 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
       for (final u in state)
         if (u.uid == uid) u.copyWith(verificationStatus: status) else u,
     ];
+    _api?.patchLiveAccount(uid, {'verificationStatus': status});
   }
 
   UserProfile? issueStrike(String uid, String reportId, String reason) {
@@ -113,6 +192,14 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
         else
           u,
     ];
+    if (updated != null) {
+      _api?.patchLiveAccount(uid, {
+        'isBanned': updated!.isBanned,
+        'strikes': updated!.strikes
+            .map((s) => {'reportId': s.reportId, 'reason': s.reason, 'issuedAt': s.issuedAt.toIso8601String()})
+            .toList(),
+      });
+    }
     return updated;
   }
 
@@ -121,10 +208,13 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
       for (final u in state)
         if (u.uid == uid) u.copyWith(isBanned: banned) else u,
     ];
+    _api?.patchLiveAccount(uid, {'isBanned': banned});
   }
 }
 
-final accountsProvider = StateNotifierProvider<AccountsNotifier, List<UserProfile>>((ref) => AccountsNotifier());
+final accountsProvider = StateNotifierProvider<AccountsNotifier, List<UserProfile>>(
+  (ref) => AccountsNotifier(ref.watch(apiClientProvider)),
+);
 
 final currentUserIdProvider = StateProvider<String?>((ref) => null);
 
@@ -236,7 +326,44 @@ final reportsProvider = StateNotifierProvider<ReportsNotifier, List<DamageReport
 );
 
 class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
-  NotificationsNotifier() : super(const []);
+  NotificationsNotifier([this._api]) : super(const []) {
+    if (_api != null) {
+      syncFromBackend();
+      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => syncFromBackend());
+    }
+  }
+
+  final ApiClient? _api;
+  Timer? _pollTimer;
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> syncFromBackend() async {
+    final api = _api;
+    if (api == null) return;
+    final raw = await api.fetchLiveNotifications();
+    if (!mounted) return;
+    if (raw.isEmpty && state.isEmpty) return;
+    final remote = raw.map((m) {
+      return AppNotification(
+        id: (m['id'] ?? '').toString(),
+        userId: (m['userId'] ?? '').toString(),
+        title: (m['title'] ?? '').toString(),
+        body: (m['body'] ?? '').toString(),
+        type: (m['type'] ?? 'report_analyzed').toString(),
+        createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
+        isRead: (m['isRead'] as bool?) ?? false,
+        requiresPopup: (m['requiresPopup'] as bool?) ?? false,
+        actionRoute: m['actionRoute']?.toString(),
+        actionLabel: m['actionLabel']?.toString(),
+      );
+    }).where((n) => n.id.isNotEmpty).toList();
+    state = remote;
+  }
 
   void push({
     required String userId,
@@ -259,6 +386,18 @@ class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
       actionLabel: actionLabel,
     );
     state = [item, ...state];
+    _api?.createLiveNotification({
+      'id': item.id,
+      'userId': item.userId,
+      'title': item.title,
+      'body': item.body,
+      'type': item.type,
+      'createdAt': item.createdAt.toIso8601String(),
+      'isRead': item.isRead,
+      'requiresPopup': item.requiresPopup,
+      'actionRoute': item.actionRoute,
+      'actionLabel': item.actionLabel,
+    });
   }
 
   void markRead(String id) {
@@ -266,6 +405,7 @@ class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
       for (final n in state)
         if (n.id == id) n.copyWith(isRead: true, requiresPopup: false) else n,
     ];
+    _api?.patchLiveNotification(id, {'isRead': true, 'requiresPopup': false});
   }
 
   void dismissPopup(String id) {
@@ -273,6 +413,7 @@ class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
       for (final n in state)
         if (n.id == id) n.copyWith(requiresPopup: false, isRead: true) else n,
     ];
+    _api?.patchLiveNotification(id, {'isRead': true, 'requiresPopup': false});
   }
 
   void markAllRead(String userId) {
@@ -280,16 +421,20 @@ class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
       for (final n in state)
         if (n.userId == userId) n.copyWith(isRead: true, requiresPopup: false) else n,
     ];
+    _api?.markAllLiveNotificationsRead(userId);
   }
 
   void remove(String id) {
     state = state.where((n) => n.id != id).toList();
+    _api?.deleteLiveNotification(id);
   }
 
   void clearAll(String userId) {
     state = state.where((n) => n.userId != userId).toList();
+    _api?.clearLiveNotificationsForUser(userId);
   }
 }
 
-final appNotificationsProvider =
-    StateNotifierProvider<NotificationsNotifier, List<AppNotification>>((ref) => NotificationsNotifier());
+final appNotificationsProvider = StateNotifierProvider<NotificationsNotifier, List<AppNotification>>(
+  (ref) => NotificationsNotifier(ref.watch(apiClientProvider)),
+);

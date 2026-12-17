@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/fullscreen_image_viewer.dart';
+import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class AdminUsersScreen extends ConsumerStatefulWidget {
@@ -36,7 +37,17 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
     };
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Citizen Accounts')),
+      appBar: AppBar(
+        title: const Text('Citizen Accounts'),
+        actions: [
+          IconButton(
+            tooltip: 'Sync now',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.read(accountsProvider.notifier).syncFromBackend(),
+          ),
+          const NotificationBellButton(),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
