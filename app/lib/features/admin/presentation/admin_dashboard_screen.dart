@@ -13,49 +13,80 @@ class AdminDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
-  String _queueTab = 'Active';
+  final _searchCtrl = TextEditingController();
+  String _queueTab = 'Pending'; // Pending | Assigned | Resolved
   String _sevFilter = 'All';
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final all = [...ref.watch(reportsProvider)]..sort((a, b) => b.priority.score.compareTo(a.priority.score));
-    final activeList = all.where((r) => r.status != 'Resolved').toList();
+    final pendingList = all.where((r) => r.status == 'Submitted' || r.status == 'Analyzed').toList();
+    final assignedList = all.where((r) => r.status == 'Assigned').toList();
     final resolvedList = all.where((r) => r.status == 'Resolved').toList();
-    final highCount = activeList.where((r) => r.severity.label == 'High').length;
 
-    final baseList = _queueTab == 'Active' ? activeList : resolvedList;
-    final filtered = _sevFilter == 'All'
-        ? baseList
-        : baseList.where((r) => r.severity.label == _sevFilter).toList();
+    final baseList = switch (_queueTab) {
+      'Assigned' => assignedList,
+      'Resolved' => resolvedList,
+      _ => pendingList,
+    };
+
+    final filtered = baseList.where((r) {
+      final sevOk = _sevFilter == 'All' || r.severity.label == _sevFilter;
+      if (!sevOk) return false;
+      if (_query.isEmpty) return true;
+      final hay = '${r.id} ${r.roadType} ${r.status} ${r.adminRemarks} ${r.severity.label}'.toLowerCase();
+      return hay.contains(_query);
+    }).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Admin Priority Queue')),
+      appBar: AppBar(title: const Text('Priority Queue')),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
             child: Row(
               children: [
-                Expanded(child: _KpiBox(label: 'Active', value: '${activeList.length}', color: Theme.of(context).colorScheme.primary)),
+                Expanded(child: _KpiBox(label: 'Pending', value: '${pendingList.length}', color: cs.primary, onTap: () => setState(() => _queueTab = 'Pending'))),
                 const SizedBox(width: 10),
-                Expanded(child: _KpiBox(label: 'High Risk', value: '$highCount', color: Theme.of(context).colorScheme.error)),
+                Expanded(child: _KpiBox(label: 'Assigned', value: '${assignedList.length}', color: Colors.amber.shade800, onTap: () => setState(() => _queueTab = 'Assigned'))),
                 const SizedBox(width: 10),
-                Expanded(child: _KpiBox(label: 'Resolved', value: '${resolvedList.length}', color: Colors.green.shade700)),
+                Expanded(child: _KpiBox(label: 'Resolved', value: '${resolvedList.length}', color: Colors.green.shade700, onTap: () => setState(() => _queueTab = 'Resolved'))),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
                 Expanded(
-                  child: SegmentedButton<String>(
-                    segments: [
-                      ButtonSegment(value: 'Active', label: Text('Active (${activeList.length})')),
-                      ButtonSegment(value: 'Resolved', label: Text('Resolved (${resolvedList.length})')),
-                    ],
-                    selected: {_queueTab},
-                    onSelectionChanged: (s) => setState(() => _queueTab = s.first),
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+                    decoration: InputDecoration(
+                      hintText: 'Search by ID, road, or crew remarks...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _query = '');
+                              },
+                            )
+                          : null,
+                      isDense: true,
+                      filled: true,
+                      fillColor: cs.surface,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -70,14 +101,26 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SegmentedButton<String>(
+              segments: [
+                ButtonSegment(value: 'Pending', label: Text('Pending (${pendingList.length})')),
+                ButtonSegment(value: 'Assigned', label: Text('Assigned (${assignedList.length})')),
+                ButtonSegment(value: 'Resolved', label: Text('Resolved (${resolvedList.length})')),
+              ],
+              selected: {_queueTab},
+              onSelectionChanged: (s) => setState(() => _queueTab = s.first),
+            ),
+          ),
+          const SizedBox(height: 6),
           Expanded(
             child: filtered.isEmpty
                 ? StateView(
                     kind: ViewStateKind.empty,
-                    title: _queueTab == 'Active' ? 'All caught up!' : 'No resolved reports yet',
-                    subtitle: _queueTab == 'Active'
-                        ? 'Zero active reports match this filter.'
-                        : 'Resolved reports will appear here after maintenance.',
+                    title: 'No $_queueTab reports found',
+                    subtitle: _query.isNotEmpty ? 'Try a different search term.' : 'Reports in this stage will appear here.',
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.all(16),
@@ -85,16 +128,22 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     separatorBuilder: (_, __) => const SizedBox(height: 12),
                     itemBuilder: (_, i) {
                       final r = filtered[i];
+                      final isAssigned = r.status == 'Assigned';
+                      final isResolved = r.status == 'Resolved';
                       return SoftCard(
                         onTap: () => context.push('/admin/report/${r.id}'),
                         child: Row(
                           children: [
                             CircleAvatar(
                               radius: 22,
-                              backgroundColor: _queueTab == 'Resolved' ? Colors.green.shade700 : Theme.of(context).colorScheme.primary,
-                              child: _queueTab == 'Resolved'
+                              backgroundColor: isResolved
+                                  ? Colors.green.shade700
+                                  : (isAssigned ? Colors.amber.shade800 : cs.primary),
+                              child: isResolved
                                   ? const Icon(Icons.check, color: Colors.white)
-                                  : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                                  : (isAssigned
+                                      ? const Icon(Icons.engineering_rounded, color: Colors.white, size: 20)
+                                      : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
@@ -110,6 +159,15 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text('${r.roadType}  •  ${r.status}  •  Nearby: ${r.priority.nearbyCount}'),
+                                  if (r.adminRemarks.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      r.adminRemarks,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -127,14 +185,16 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
 }
 
 class _KpiBox extends StatelessWidget {
-  const _KpiBox({required this.label, required this.value, required this.color});
+  const _KpiBox({required this.label, required this.value, required this.color, required this.onTap});
   final String label;
   final String value;
   final Color color;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     return SoftCard(
+      onTap: onTap,
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
       child: Column(
         children: [

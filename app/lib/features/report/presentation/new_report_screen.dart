@@ -136,7 +136,7 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _submitting = false);
-      _notify('Backend unreachable at ${api.baseUrl}. Start FastAPI and retry.', isError: true, retry: _submit);
+      _notify('Unable to reach the analysis service. Please try again.', isError: true, retry: _submit);
     }
   }
 

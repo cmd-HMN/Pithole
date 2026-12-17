@@ -16,19 +16,6 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _picker = ImagePicker();
-  bool? _backendOnline;
-  bool _checking = false;
-
-  Future<void> _pingBackend() async {
-    setState(() => _checking = true);
-    final ok = await ref.read(apiClientProvider).checkHealth();
-    if (mounted) {
-      setState(() {
-        _backendOnline = ok;
-        _checking = false;
-      });
-    }
-  }
 
   Future<void> _pickAvatar(UserProfile? user) async {
     try {
@@ -46,9 +33,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Profile photo updated')));
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(behavior: SnackBarBehavior.floating, content: Text('Could not pick photo: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Could not update profile photo.')));
       }
     }
   }
@@ -94,7 +81,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final user = ref.watch(currentUserProvider);
     final mode = ref.watch(themeModeProvider);
     final alerts = ref.watch(notificationsProvider);
-    final api = ref.read(apiClientProvider);
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -141,7 +127,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       Text(user?.name ?? 'User', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
                       Text(user?.email ?? ''),
                       const SizedBox(height: 2),
-                      Text('Role: ${(user?.role ?? 'citizen').toUpperCase()}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      Text(user?.isAdmin == true ? 'Municipal Officer' : 'Citizen Reporter', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary)),
                     ],
                   ),
                 ),
@@ -155,37 +141,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           const SizedBox(height: 14),
           SoftCard(
-            child: Column(
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Dark Theme (Soft UI)', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text('WCAG AA verified Light & Dark palettes'),
-                  value: mode == ThemeMode.dark,
-                  onChanged: (v) => ref.read(themeModeProvider.notifier).state = v ? ThemeMode.dark : ThemeMode.light,
-                ),
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    _backendOnline == true ? Icons.cloud_done_rounded : Icons.cloud_queue_rounded,
-                    color: _backendOnline == true ? Colors.green.shade700 : cs.primary,
-                  ),
-                  title: const Text('FastAPI CV Backend', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${api.baseUrl} • ${_backendOnline == null ? 'Tap Ping to verify' : (_backendOnline! ? 'Online' : 'Offline')}'),
-                  trailing: TextButton(
-                    onPressed: _checking ? null : _pingBackend,
-                    child: _checking ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Ping'),
-                  ),
-                ),
-              ],
+            child: SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Dark Appearance', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Switch between light and dark theme'),
+              value: mode == ThemeMode.dark,
+              onChanged: (v) => ref.read(themeModeProvider.notifier).state = v ? ThemeMode.dark : ThemeMode.light,
             ),
           ),
-          const SizedBox(height: 14),
-          const Text('Recent Status Alerts', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+          const SizedBox(height: 18),
+          const Text('Recent Notifications', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
           const SizedBox(height: 8),
           if (alerts.isEmpty)
-            const StateView(kind: ViewStateKind.empty, title: 'No alerts yet')
+            const StateView(kind: ViewStateKind.empty, title: 'No notifications yet')
           else
             ...alerts.map(
               (msg) => Padding(
