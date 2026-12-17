@@ -1,0 +1,16 @@
+image,detections,area_pct,depth_score,severity,detect_ms,sam_ms,depth_ms,total_ms,peak_vram_mb
+China_MotorBike_000059.jpg,2,2.65,0.2675,Low,17.2,40.4,66.6,124.2,207.2
+China_MotorBike_000074.jpg,3,31.22,0.1282,Medium,16.0,41.6,68.8,126.4,207.5
+China_MotorBike_000091.jpg,6,2.21,0.1002,Medium,16.1,49.1,66.8,132.1,208.3
+China_MotorBike_000125.jpg,1,51.97,1.0,High,15.8,63.2,72.8,151.8,207.0
+China_MotorBike_000137.jpg,5,21.6,0.4156,High,15.9,46.0,66.9,128.9,207.7
+China_MotorBike_000160.jpg,3,17.22,0.051,Medium,15.9,41.9,67.3,125.1,207.5
+China_MotorBike_000166.jpg,2,7.64,0.4767,Medium,16.0,39.4,67.2,122.5,207.2
+China_MotorBike_000195.jpg,11,22.94,0.9673,High,16.1,60.5,70.2,146.8,228.0
+China_MotorBike_000256.jpg,2,2.05,0.2061,Low,17.1,40.0,67.1,124.1,207.2
+China_MotorBike_000307.jpg,2,15.02,0.4005,High,15.9,39.3,67.1,122.3,207.2
+China_MotorBike_000309.jpg,1,2.22,0.131,Low,17.8,41.0,68.0,126.7,207.0
+China_MotorBike_000348.jpg,1,2.48,0.3035,Low,15.7,38.9,67.5,122.0,207.0
+China_MotorBike_000510.jpg,3,55.95,0.8093,High,18.0,41.6,67.8,127.4,207.5
+China_MotorBike_000530.jpg,2,1.25,0.086,Low,15.8,39.1,67.0,121.9,207.2
+China_MotorBike_000553.jpg,4,9.85,0.0074,Medium,15.8,43.4,68.4,127.6,207.7
