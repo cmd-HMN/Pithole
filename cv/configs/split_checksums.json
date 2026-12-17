@@ -1,0 +1,14 @@
+{
+  "seed": 42,
+  "phash_threshold": 6,
+  "counts": {
+    "train": 698,
+    "test": 155,
+    "val": 147
+  },
+  "checksums": {
+    "rdd2022_train": "64b0531a07edd2f036583c1b52203c98c7b9dce6f0131659eb45b9b312dca3c9",
+    "rdd2022_val": "6e72c86c197451201f9ba643442a51c96ad2390985807da4808a13b92ece9e06",
+    "rdd2022_test": "c54086d51ff980da34cbcc6fc3a35ba97d334c02a163afb0df970ce27746d2a1"
+  }
+}
