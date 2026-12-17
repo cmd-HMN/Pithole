@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from .agent.graph import build_prioritization_graph, deterministic_narrative, make_groq_drafter
@@ -44,6 +44,46 @@ _artifact_cache: dict[str, dict[str, bytes]] = {}
 _live_reports: dict[str, dict[str, Any]] = {}
 _live_accounts: dict[str, dict[str, Any]] = {}
 _live_notifications: list[dict[str, Any]] = []
+_ws_clients: set[WebSocket] = set()
+
+
+async def _broadcast_live(topic: str) -> None:
+    if not _ws_clients:
+        return
+    payload: dict[str, Any] = {"type": topic}
+    if topic == "reports":
+        payload["reports"] = list(reversed(_live_reports.values()))
+    elif topic == "accounts":
+        payload["accounts"] = list(reversed(_live_accounts.values()))
+    elif topic == "notifications":
+        payload["notifications"] = _live_notifications
+    dead: list[WebSocket] = []
+    for ws in list(_ws_clients):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _ws_clients.discard(ws)
+
+
+@app.websocket("/ws/live")
+async def live_websocket(websocket: WebSocket) -> None:
+    await websocket.accept()
+    _ws_clients.add(websocket)
+    try:
+        await websocket.send_json(
+            {
+                "type": "snapshot",
+                "reports": list(reversed(_live_reports.values())),
+                "accounts": list(reversed(_live_accounts.values())),
+                "notifications": _live_notifications,
+            }
+        )
+        while True:
+            await websocket.receive_text()
+    except (WebSocketDisconnect, Exception):
+        _ws_clients.discard(websocket)
 
 
 def get_firebase() -> FirebaseService:
@@ -286,6 +326,7 @@ async def analyze_uploaded_image(
         "isFlaggedFake": False,
     }
     _live_reports[report_id] = live_record
+    await _broadcast_live("reports")
     return {
         "reportId": report_id,
         "detections": dets_json,
@@ -314,6 +355,7 @@ async def update_live_report(report_id: str, payload: dict[str, Any] = Body(...)
     for key in ("status", "adminRemarks", "isFlaggedFake"):
         if key in payload:
             rec[key] = payload[key]
+    await _broadcast_live("reports")
     return rec
 
 
@@ -328,6 +370,7 @@ async def upsert_live_account(payload: dict[str, Any] = Body(...)) -> dict[str, 
     if not uid:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="uid required.")
     _live_accounts[uid] = payload
+    await _broadcast_live("accounts")
     return payload
 
 
@@ -340,6 +383,7 @@ async def patch_live_account(uid: str, payload: dict[str, Any] = Body(...)) -> d
     for key in ("name", "email", "avatarBase64", "verificationStatus", "strikes", "isBanned"):
         if key in payload:
             rec[key] = payload[key]
+    await _broadcast_live("accounts")
     return rec
 
 
@@ -353,6 +397,7 @@ async def create_live_notification(payload: dict[str, Any] = Body(...)) -> dict[
     nid = str(payload.get("id", "")).strip()
     if nid and not any(n.get("id") == nid for n in _live_notifications):
         _live_notifications.insert(0, payload)
+        await _broadcast_live("notifications")
     return payload
 
 
@@ -363,6 +408,7 @@ async def patch_live_notification(nid: str, payload: dict[str, Any] = Body(...))
             for key in ("isRead", "requiresPopup"):
                 if key in payload:
                     n[key] = payload[key]
+            await _broadcast_live("notifications")
             return n
     return {"id": nid}
 
@@ -371,6 +417,7 @@ async def patch_live_notification(nid: str, payload: dict[str, Any] = Body(...))
 async def delete_live_notification(nid: str) -> dict[str, Any]:
     global _live_notifications
     _live_notifications = [n for n in _live_notifications if n.get("id") != nid]
+    await _broadcast_live("notifications")
     return {"deleted": nid}
 
 
@@ -380,6 +427,7 @@ async def read_all_live_notifications(user_id: str) -> dict[str, Any]:
         if n.get("userId") == user_id:
             n["isRead"] = True
             n["requiresPopup"] = False
+    await _broadcast_live("notifications")
     return {"ok": True}
 
 
@@ -387,6 +435,7 @@ async def read_all_live_notifications(user_id: str) -> dict[str, Any]:
 async def clear_user_live_notifications(user_id: str) -> dict[str, Any]:
     global _live_notifications
     _live_notifications = [n for n in _live_notifications if n.get("userId") != user_id]
+    await _broadcast_live("notifications")
     return {"cleared": user_id}
 
 

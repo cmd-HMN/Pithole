@@ -17,21 +17,23 @@ import '../state/app_providers.dart';
 import '../widgets/notification_bell.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
-  final user = ref.watch(currentUserProvider);
+  final authTuple = ref.watch(
+    currentUserProvider.select((u) => (uid: u?.uid, isAdmin: u?.isAdmin ?? false, isBanned: u?.isBanned ?? false)),
+  );
   final onboarded = ref.watch(onboardingDoneProvider);
 
   return GoRouter(
     initialLocation: onboarded ? '/login' : '/onboarding',
     redirect: (context, state) {
       final loc = state.matchedLocation;
-      if (user == null || user.isBanned) {
+      if (authTuple.uid == null || authTuple.isBanned) {
         if (loc == '/onboarding' || loc == '/login') return null;
         return '/login';
       }
       if (loc == '/login' || loc == '/onboarding') {
-        return user.isAdmin ? '/admin' : '/citizen/map';
+        return authTuple.isAdmin ? '/admin' : '/citizen/map';
       }
-      if (!user.isAdmin && loc.startsWith('/admin')) {
+      if (!authTuple.isAdmin && loc.startsWith('/admin')) {
         return '/citizen/map';
       }
       return null;

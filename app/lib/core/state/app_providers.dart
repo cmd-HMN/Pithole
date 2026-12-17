@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -7,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/app_models.dart';
 import '../network/api_client.dart';
+import '../network/live_socket.dart';
 
 const String _defaultAdminEmail = String.fromEnvironment(
   'DEFAULT_ADMIN_EMAIL',
@@ -31,21 +31,9 @@ final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
 final onboardingDoneProvider = StateProvider<bool>((ref) => false);
 
 class AccountsNotifier extends StateNotifier<List<UserProfile>> {
-  AccountsNotifier([this._api]) : super(const [_defaultAdminUser]) {
-    if (_api != null) {
-      syncFromBackend();
-      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => syncFromBackend());
-    }
-  }
+  AccountsNotifier([this._api]) : super(const [_defaultAdminUser]);
 
   final ApiClient? _api;
-  Timer? _pollTimer;
-
-  @override
-  void dispose() {
-    _pollTimer?.cancel();
-    super.dispose();
-  }
 
   Map<String, dynamic> _toJson(UserProfile u) => {
         'uid': u.uid,
@@ -89,10 +77,7 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
     );
   }
 
-  Future<void> syncFromBackend() async {
-    final api = _api;
-    if (api == null) return;
-    final raw = await api.fetchLiveAccounts();
+  void applyRemote(List<Map<String, dynamic>> raw) {
     if (!mounted || raw.isEmpty) return;
     final remote = raw.map(_fromJson).where((u) => u.uid.isNotEmpty).toList();
     final remoteIds = remote.map((u) => u.uid).toSet();
@@ -103,6 +88,12 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
       ...remote,
       ...localOnly,
     ];
+  }
+
+  Future<void> syncFromBackend() async {
+    final api = _api;
+    if (api == null) return;
+    applyRemote(await api.fetchLiveAccounts());
   }
 
   (UserProfile?, String?) authenticate(String email, String password) {
@@ -229,23 +220,12 @@ final currentUserProvider = Provider<UserProfile?>((ref) {
 });
 
 class ReportsNotifier extends StateNotifier<List<DamageReport>> {
-  ReportsNotifier(this._api) : super(const []) {
-    syncFromBackend();
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => syncFromBackend());
-  }
+  ReportsNotifier(this._api) : super(const []);
 
   final ApiClient _api;
-  Timer? _pollTimer;
 
-  @override
-  void dispose() {
-    _pollTimer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> syncFromBackend() async {
-    final raw = await _api.fetchLiveReports();
-    if (raw.isEmpty || !mounted) return;
+  void applyRemote(List<Map<String, dynamic>> raw) {
+    if (!mounted) return;
     final localBytesById = {
       for (final r in state)
         if (r.localImageBytes != null) r.id: r.localImageBytes,
@@ -297,6 +277,10 @@ class ReportsNotifier extends StateNotifier<List<DamageReport>> {
     state = [...remoteReports, ...localOnly];
   }
 
+  Future<void> syncFromBackend() async {
+    applyRemote(await _api.fetchLiveReports());
+  }
+
   void addReport(DamageReport report) {
     state = [report, ...state.where((r) => r.id != report.id)];
   }
@@ -326,28 +310,12 @@ final reportsProvider = StateNotifierProvider<ReportsNotifier, List<DamageReport
 );
 
 class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
-  NotificationsNotifier([this._api]) : super(const []) {
-    if (_api != null) {
-      syncFromBackend();
-      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => syncFromBackend());
-    }
-  }
+  NotificationsNotifier([this._api]) : super(const []);
 
   final ApiClient? _api;
-  Timer? _pollTimer;
 
-  @override
-  void dispose() {
-    _pollTimer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> syncFromBackend() async {
-    final api = _api;
-    if (api == null) return;
-    final raw = await api.fetchLiveNotifications();
+  void applyRemote(List<Map<String, dynamic>> raw) {
     if (!mounted) return;
-    if (raw.isEmpty && state.isEmpty) return;
     final remote = raw.map((m) {
       return AppNotification(
         id: (m['id'] ?? '').toString(),
@@ -363,6 +331,12 @@ class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
       );
     }).where((n) => n.id.isNotEmpty).toList();
     state = remote;
+  }
+
+  Future<void> syncFromBackend() async {
+    final api = _api;
+    if (api == null) return;
+    applyRemote(await api.fetchLiveNotifications());
   }
 
   void push({
@@ -438,3 +412,28 @@ class NotificationsNotifier extends StateNotifier<List<AppNotification>> {
 final appNotificationsProvider = StateNotifierProvider<NotificationsNotifier, List<AppNotification>>(
   (ref) => NotificationsNotifier(ref.watch(apiClientProvider)),
 );
+
+final liveSocketProvider = Provider<LiveSocketClient>((ref) {
+  final api = ref.watch(apiClientProvider);
+  final client = LiveSocketClient(
+    baseUrl: api.baseUrl,
+    onMessage: (msg) {
+      final type = (msg['type'] ?? '').toString();
+      if (type == 'snapshot' || type == 'reports') {
+        final list = (msg['reports'] as List?)?.whereType<Map<String, dynamic>>().toList();
+        if (list != null) ref.read(reportsProvider.notifier).applyRemote(list);
+      }
+      if (type == 'snapshot' || type == 'accounts') {
+        final list = (msg['accounts'] as List?)?.whereType<Map<String, dynamic>>().toList();
+        if (list != null) ref.read(accountsProvider.notifier).applyRemote(list);
+      }
+      if (type == 'snapshot' || type == 'notifications') {
+        final list = (msg['notifications'] as List?)?.whereType<Map<String, dynamic>>().toList();
+        if (list != null) ref.read(appNotificationsProvider.notifier).applyRemote(list);
+      }
+    },
+  );
+  client.start();
+  ref.onDispose(client.dispose);
+  return client;
+});
