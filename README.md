@@ -15,7 +15,6 @@
     <a href="#installation">Installation</a> •
     <a href="#quick-start">Quick Start</a> •
     <a href="#model-benchmarks">Model Benchmarks</a> •
-    <a href="#architecture">Architecture</a> •
     <a href="#testing">Testing</a> •
     <a href="#citation">Citation</a>
   </p>
@@ -121,45 +120,6 @@ Measured on a local **NVIDIA GeForce RTX 3050 Laptop GPU (4 GB VRAM)** across `6
 
 - **Box-Prompted Segmentation (`cv/results/sam_mask_eval.csv`):** `MobileSAM` (`50.3 ms/img`, `885.7 MiB` VRAM) vs `SAM 2.1 Tiny` (`66.1 ms/img`, `999.0 MiB` VRAM).
 - **End-to-End Packaged Pipeline (`cv/results/backend_speed_benchmark.csv`, 15 images):** Detector + MobileSAM + Depth Anything V2 Small (FP16) + Severity + Overlays = **`128.7 ms/img` (`0.13 s/img`)**, **`228.0 MiB` max peak VRAM**.
-
-## Architecture
-
-```text
-Flutter App (Android / Windows / Linux / Web)
-   │  REST (Dio) + WebSocket (/ws/live)
-   ▼
-FastAPI Backend (backend/app/main.py)
-   ├── CV Pipeline (backend/app/cv_pipeline/)
-   │     Detector ──► MobileSAM ──► Depth Anything V2 Small ──► Severity S
-   ├── LangGraph Agent (backend/app/agent/)
-   │     Geohash/Haversine ──► OSM Overpass (L) ──► Priority P ──► Groq Validator
-   ├── ReportLab PDF Generator (backend/app/pdf_generator.py)
-   └── SQLite + Artifacts Store (data/live_store/)
-```
-
-<details>
-<summary><strong>Repository Layout</strong></summary>
-
-```text
-Pithole/
-├── cv/
-│   ├── notebooks/setup.ipynb         # Consolidated CV notebook (EDA, splits, 4 families, SAM, Depth, severity)
-│   ├── configs/                      # classes.yaml, split_checksums.json, preprocessing.yaml, severity_config.yaml
-│   └── results/                      # experiments.csv, test_results_rdd2022.csv, sam_mask_eval.csv, charts
-├── backend/
-│   ├── app/cv_pipeline/              # Packaged 4 GB-safe Detector + MobileSAM + Depth V2 + Severity + Renderer
-│   ├── app/agent/                    # LangGraph prioritization workflow, geohash, OSM Overpass, Groq validator
-│   ├── app/live_store.py             # SQLite + filesystem persistence for accounts, reports, notifications, artifacts
-│   ├── app/main.py                   # FastAPI REST + WebSocket (/ws/live) server
-│   ├── scripts/benchmark_pipeline.py # RTX 3050 latency & peak VRAM benchmark
-│   └── tests/                        # 11 pytest unit, API, and persistence tests
-├── app/                              # Flutter app (Android, Windows, Linux, Web)
-├── firebase/                         # Firestore & Storage security rules + composite indexes
-├── pyproject.toml & uv.lock          # Shared Python environment (CV + Backend)
-└── .env.example                      # Environment variable template
-```
-
-</details>
 
 ## Testing
 
