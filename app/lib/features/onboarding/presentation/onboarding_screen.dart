@@ -37,61 +37,88 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   Widget build(BuildContext context) {
     final slide = _slides[_page];
     return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: _finish,
-                  child: const Text('Skip'),
-                ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset('assets/images/login_bg.jpg', fit: BoxFit.cover),
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.45),
+                  Colors.black.withValues(alpha: 0.82),
+                ],
               ),
-              const Spacer(),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Column(
-                  children: [
-                    Icon(slide.icon, size: 68, color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(height: 24),
-                    Text(slide.title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800), textAlign: TextAlign.center),
-                    const SizedBox(height: 12),
-                    Text(slide.body, textAlign: TextAlign.center, style: const TextStyle(height: 1.5)),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(
-                  _slides.length,
-                  (i) => Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    width: i == _page ? 24 : 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: i == _page ? Theme.of(context).colorScheme.primary : Colors.grey.shade400,
-                      borderRadius: BorderRadius.circular(999),
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      style: TextButton.styleFrom(foregroundColor: Colors.white),
+                      onPressed: _finish,
+                      child: const Text('Skip'),
                     ),
                   ),
-                ),
+                  const Spacer(),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Column(
+                      children: [
+                        Icon(slide.icon, size: 68, color: Colors.white),
+                        const SizedBox(height: 24),
+                        Text(
+                          slide.title,
+                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          slide.body,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(height: 1.5, color: Colors.white.withValues(alpha: 0.88)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(
+                      _slides.length,
+                      (i) => Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 4),
+                        width: i == _page ? 24 : 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: i == _page ? Colors.white : Colors.white38,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  SoftButton(
+                    label: _page == _slides.length - 1 ? 'Get Started' : 'Next',
+                    onPressed: () {
+                      if (_page < _slides.length - 1) {
+                        setState(() => _page++);
+                      } else {
+                        _finish();
+                      }
+                    },
+                  ),
+                ],
               ),
-              const Spacer(),
-              SoftButton(
-                label: _page == _slides.length - 1 ? 'Get Started' : 'Next',
-                onPressed: () {
-                  if (_page < _slides.length - 1) {
-                    setState(() => _page++);
-                  } else {
-                    _finish();
-                  }
-                },
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

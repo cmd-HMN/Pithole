@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -18,6 +20,21 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _picker = ImagePicker();
+  Uint8List? _customCoverBytes;
+
+  Future<void> _pickCover() async {
+    try {
+      final file = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85);
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      setState(() => _customCoverBytes = bytes);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Cover photo updated')),
+        );
+      }
+    } catch (_) {}
+  }
 
   Future<void> _pickAvatar(UserProfile? user) async {
     if (user == null) return;
@@ -192,136 +209,212 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Profile & Settings')),
       body: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        padding: EdgeInsets.zero,
         children: [
-          Row(
+          Stack(
+            clipBehavior: Clip.none,
             children: [
               GestureDetector(
-                onTap: () => _pickAvatar(user),
-                child: Stack(
-                  children: [
-                    CircleAvatar(
-                      radius: 34,
-                      backgroundColor: cs.primary,
-                      backgroundImage: user?.avatarBytes != null ? MemoryImage(user!.avatarBytes!) : null,
-                      child: user?.avatarBytes == null
-                          ? Icon(user?.isAdmin == true ? Icons.admin_panel_settings : Icons.person, color: Colors.white, size: 32)
-                          : null,
-                    ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
+                onTap: _pickCover,
+                child: SizedBox(
+                  height: 165,
+                  width: double.infinity,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _customCoverBytes != null
+                          ? Image.memory(_customCoverBytes!, fit: BoxFit.cover)
+                          : Image.asset('assets/images/profile_banner.jpg', fit: BoxFit.cover),
+                      Container(
                         decoration: BoxDecoration(
-                          color: cs.surface,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: cs.primary, width: 1.5),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.12),
+                              Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.92),
+                            ],
+                          ),
                         ),
-                        child: Icon(Icons.camera_alt_rounded, size: 14, color: cs.primary),
+                      ),
+                      Positioned(
+                        top: 10,
+                        right: 12,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.photo_camera_outlined, color: Colors.white, size: 14),
+                              SizedBox(width: 5),
+                              Text('Change Cover', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 20,
+                right: 12,
+                bottom: -20,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    GestureDetector(
+                      onTap: () => _pickAvatar(user),
+                      child: Stack(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).scaffoldBackgroundColor,
+                              shape: BoxShape.circle,
+                            ),
+                            child: CircleAvatar(
+                              radius: 38,
+                              backgroundColor: cs.primary,
+                              backgroundImage: user?.avatarBytes != null ? MemoryImage(user!.avatarBytes!) : null,
+                              child: user?.avatarBytes == null
+                                  ? Icon(user?.isAdmin == true ? Icons.admin_panel_settings : Icons.person, color: Colors.white, size: 34)
+                                  : null,
+                            ),
+                          ),
+                          Positioned(
+                            right: 2,
+                            bottom: 2,
+                            child: Container(
+                              padding: const EdgeInsets.all(5),
+                              decoration: BoxDecoration(
+                                color: cs.surface,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: cs.primary, width: 1.5),
+                              ),
+                              child: Icon(Icons.camera_alt_rounded, size: 14, color: cs.primary),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(user?.name ?? 'User', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 2),
-                    Text(user?.email ?? ''),
-                    const SizedBox(height: 2),
-                    Text(
-                      user?.isAdmin == true ? 'Municipal Officer' : 'Citizen Reporter',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(user?.name ?? 'User', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+                            Text(user?.email ?? '', style: const TextStyle(fontSize: 13)),
+                            const SizedBox(height: 2),
+                            Text(
+                              user?.isAdmin == true ? 'Municipal Officer' : 'Citizen Reporter',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: cs.primary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Edit Profile',
+                      icon: const Icon(Icons.edit_outlined),
+                      onPressed: () => _openEditProfile(user),
                     ),
                   ],
                 ),
-              ),
-              IconButton(
-                tooltip: 'Edit Profile',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => _openEditProfile(user),
               ),
             ],
           ),
-          const Divider(height: 32),
-          if (user != null && !user.isAdmin) ...[
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.manage_accounts_outlined),
-              title: const Text('Account', style: TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: const Text('Verification, CNIC & account standing'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => _openAccountOptions(user),
-            ),
-            const Divider(height: 24),
-          ],
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Dark Appearance', style: TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: const Text('Switch between light and dark theme'),
-            value: mode == ThemeMode.dark,
-            onChanged: (v) => ref.read(themeModeProvider.notifier).state = v ? ThemeMode.dark : ThemeMode.light,
-          ),
-          const Divider(height: 32),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Recent Notifications', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              if (user != null && alerts.isNotEmpty)
-                TextButton(
-                  onPressed: () => ref.read(appNotificationsProvider.notifier).clearAll(user.uid),
-                  child: const Text('Clear all'),
+          const SizedBox(height: 36),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Divider(height: 1),
+                if (user != null && !user.isAdmin) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.manage_accounts_outlined),
+                    title: const Text('Account', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Verification, CNIC & account standing'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => _openAccountOptions(user),
+                  ),
+                  const Divider(height: 1),
+                ],
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Dark Appearance', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Switch between light and dark theme'),
+                  value: mode == ThemeMode.dark,
+                  onChanged: (v) => ref.read(themeModeProvider.notifier).state = v ? ThemeMode.dark : ThemeMode.light,
                 ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (alerts.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 16),
-              child: Text('No notifications yet'),
-            )
-          else
-            ...alerts.map(
-              (n) {
-                final color = notificationColor(n.type, cs);
-                return Column(
+                const Divider(height: 24),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(
-                        backgroundColor: color.withValues(alpha: 0.14),
-                        child: Icon(notificationIcon(n.type), color: color, size: 20),
+                    const Text('Recent Notifications', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                    if (user != null && alerts.isNotEmpty)
+                      TextButton(
+                        onPressed: () => ref.read(appNotificationsProvider.notifier).clearAll(user.uid),
+                        child: const Text('Clear all'),
                       ),
-                      title: Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800)),
-                      subtitle: Text(n.body),
-                      trailing: IconButton(
-                        tooltip: 'Clear notification',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => ref.read(appNotificationsProvider.notifier).remove(n.id),
-                      ),
-                      onTap: () {
-                        ref.read(appNotificationsProvider.notifier).markRead(n.id);
-                        if (n.actionRoute != null) context.push(n.actionRoute!);
-                      },
-                    ),
-                    const Divider(height: 1),
                   ],
-                );
-              },
+                ),
+                const SizedBox(height: 8),
+                if (alerts.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Text('No notifications yet'),
+                  )
+                else
+                  ...alerts.map(
+                    (n) {
+                      final color = notificationColor(n.type, cs);
+                      return Column(
+                        children: [
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: CircleAvatar(
+                              backgroundColor: color.withValues(alpha: 0.14),
+                              child: Icon(notificationIcon(n.type), color: color, size: 20),
+                            ),
+                            title: Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800)),
+                            subtitle: Text(n.body),
+                            trailing: IconButton(
+                              tooltip: 'Clear notification',
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () => ref.read(appNotificationsProvider.notifier).remove(n.id),
+                            ),
+                            onTap: () {
+                              ref.read(appNotificationsProvider.notifier).markRead(n.id);
+                              if (n.actionRoute != null) context.push(n.actionRoute!);
+                            },
+                          ),
+                          const Divider(height: 1),
+                        ],
+                      );
+                    },
+                  ),
+                const SizedBox(height: 24),
+                SoftButton(
+                  label: 'Sign Out',
+                  secondary: true,
+                  icon: Icons.logout_rounded,
+                  onPressed: () {
+                    ref.read(currentUserIdProvider.notifier).state = null;
+                    context.go('/login');
+                  },
+                ),
+                const SizedBox(height: 24),
+              ],
             ),
-          const SizedBox(height: 24),
-          SoftButton(
-            label: 'Sign Out',
-            secondary: true,
-            icon: Icons.logout_rounded,
-            onPressed: () {
-              ref.read(currentUserIdProvider.notifier).state = null;
-              context.go('/login');
-            },
           ),
         ],
       ),
