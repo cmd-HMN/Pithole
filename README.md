@@ -41,7 +41,22 @@ uv run jupyter nbconvert --to notebook --execute --inplace \
 Run the FastAPI backend + LangGraph agent:
 
 ```sh
-PYTHONPATH=. uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+# Linux / macOS
+PYTHONPATH=. uv run uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+# Windows (PowerShell)
+$env:PYTHONPATH="."; uv run uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Run the Flutter app (Windows, Linux, or Android):
+
+```sh
+cd app
+flutter run -d windows   # Windows desktop (requires Visual Studio "Desktop development with C++")
+flutter run -d linux     # Linux desktop
+flutter run              # Android emulator/device
 ```
 
 Run automated test suites (Python CV/Backend + Flutter UI/WCAG/Geohash):
@@ -54,8 +69,8 @@ cd app && flutter test
 Expected test output (verified):
 
 ```text
-backend/tests/: 10 passed in ~8.4s
-app/test/app_suite_test.dart: +4: All tests passed!
+backend/tests/: 11 passed
+app/test/app_suite_test.dart: +5: All tests passed!
 ```
 
 ## Measured Results (RTX 3050 4 GB Local Runs)
@@ -86,7 +101,7 @@ All numbers below come from our own logged runs in [`cv/results/`](cv/results/) 
 │   ├── app/                          # FastAPI server, Firebase JWT auth, ReportLab PDF generator, FCM notifications
 │   ├── scripts/benchmark_pipeline.py # RTX 3050 end-to-end latency & VRAM benchmark
 │   └── tests/                        # 10 pytest unit & API tests
-├── app/                              # Flutter Android app (10 screens, Light/Dark Flat+Neumorphism WCAG AA, flutter_map/OSM)
+├── app/                              # Flutter app (Android, Windows, Linux, Web; flutter_map/OSM; WebSocket live sync)
 ├── firebase/                         # Firestore & Storage least-privilege security rules + composite indexes
 ├── pyproject.toml & uv.lock          # Shared uv Python environment (CV + Backend)
 └── .env.example                      # Environment variable template

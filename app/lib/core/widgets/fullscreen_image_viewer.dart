@@ -51,11 +51,14 @@ class _FullscreenImageDialogState extends State<_FullscreenImageDialog> {
         }
         return;
       }
-      final home = Platform.environment['HOME'] ?? '/tmp';
-      final downloads = Directory('$home/Downloads');
+      final sep = Platform.pathSeparator;
+      final home = Platform.environment['HOME'] ??
+          Platform.environment['USERPROFILE'] ??
+          Directory.systemTemp.path;
+      final downloads = Directory('$home${sep}Downloads');
       if (!downloads.existsSync()) downloads.createSync(recursive: true);
       final safeName = widget.title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
-      final outPath = '${downloads.path}/pithole_${safeName}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final outPath = '${downloads.path}${sep}pithole_${safeName}_${DateTime.now().millisecondsSinceEpoch}.jpg';
       await File(outPath).writeAsBytes(bytes);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved image to $outPath')));
