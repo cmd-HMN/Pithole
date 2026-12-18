@@ -128,7 +128,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
-    final (user, err) = accounts.authenticate(_emailCtrl.text.trim(), _passCtrl.text);
+    var (user, err) = accounts.authenticate(_emailCtrl.text.trim(), _passCtrl.text);
+    if (user == null) {
+      await accounts.syncFromBackend();
+      if (!mounted) return;
+      final retry = accounts.authenticate(_emailCtrl.text.trim(), _passCtrl.text);
+      user = retry.$1;
+      err = retry.$2;
+    }
     if (err != null || user == null) {
       setState(() {
         _loading = false;

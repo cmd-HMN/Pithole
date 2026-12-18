@@ -17,6 +17,7 @@ from .auth import AuthUser, get_current_user
 from .config import settings
 from .cv_pipeline import RoadDamageCVPipeline
 from .firebase_client import FirebaseService
+from .live_store import LiveStore
 from .pdf_generator import generate_repair_report_pdf
 from .schemas import (
     AnalyzeRequest,
@@ -40,10 +41,7 @@ gpu_semaphore = asyncio.Semaphore(1)
 _firebase: FirebaseService | None = None
 _pipeline: RoadDamageCVPipeline | None = None
 _pdf_cache: dict[str, bytes] = {}
-_artifact_cache: dict[str, dict[str, bytes]] = {}
-_live_reports: dict[str, dict[str, Any]] = {}
-_live_accounts: dict[str, dict[str, Any]] = {}
-_live_notifications: list[dict[str, Any]] = []
+_live_store = LiveStore(settings.repo_root / "data" / "live_store")
 _ws_clients: set[WebSocket] = set()
 
 
@@ -52,11 +50,11 @@ async def _broadcast_live(topic: str) -> None:
         return
     payload: dict[str, Any] = {"type": topic}
     if topic == "reports":
-        payload["reports"] = list(reversed(_live_reports.values()))
+        payload["reports"] = _live_store.list_reports()
     elif topic == "accounts":
-        payload["accounts"] = list(reversed(_live_accounts.values()))
+        payload["accounts"] = _live_store.list_accounts()
     elif topic == "notifications":
-        payload["notifications"] = _live_notifications
+        payload["notifications"] = _live_store.list_notifications()
     dead: list[WebSocket] = []
     for ws in list(_ws_clients):
         try:
@@ -75,9 +73,9 @@ async def live_websocket(websocket: WebSocket) -> None:
         await websocket.send_json(
             {
                 "type": "snapshot",
-                "reports": list(reversed(_live_reports.values())),
-                "accounts": list(reversed(_live_accounts.values())),
-                "notifications": _live_notifications,
+                "reports": _live_store.list_reports(),
+                "accounts": _live_store.list_accounts(),
+                "notifications": _live_store.list_notifications(),
             }
         )
         while True:
@@ -297,12 +295,13 @@ async def analyze_uploaded_image(
         depth_img_bytes=result.depth_jpeg,
     )
     _pdf_cache[report_id] = pdf_bytes
-    _artifact_cache[report_id] = {
-        "original": raw_bytes,
-        "annotated": result.annotated_jpeg,
-        "depth": result.depth_jpeg,
-        "pdf": pdf_bytes,
-    }
+    _live_store.save_artifacts(
+        report_id,
+        original=raw_bytes,
+        annotated=result.annotated_jpeg,
+        depth=result.depth_jpeg,
+        pdf=pdf_bytes,
+    )
     created_iso = datetime.now(timezone.utc).isoformat()
     live_record = {
         "id": report_id,
@@ -325,7 +324,7 @@ async def analyze_uploaded_image(
         "adminRemarks": "",
         "isFlaggedFake": False,
     }
-    _live_reports[report_id] = live_record
+    _live_store.upsert_report(live_record)
     await _broadcast_live("reports")
     return {
         "reportId": report_id,
@@ -344,24 +343,21 @@ async def analyze_uploaded_image(
 
 @app.get("/live/reports")
 async def list_live_reports() -> dict[str, Any]:
-    return {"reports": list(reversed(_live_reports.values()))}
+    return {"reports": _live_store.list_reports()}
 
 
 @app.patch("/live/reports/{report_id}")
 async def update_live_report(report_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    rec = _live_reports.get(report_id)
+    rec = _live_store.patch_report(report_id, payload)
     if not rec:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
-    for key in ("status", "adminRemarks", "isFlaggedFake"):
-        if key in payload:
-            rec[key] = payload[key]
     await _broadcast_live("reports")
     return rec
 
 
 @app.get("/live/accounts")
 async def list_live_accounts() -> dict[str, Any]:
-    return {"accounts": list(reversed(_live_accounts.values()))}
+    return {"accounts": _live_store.list_accounts()}
 
 
 @app.post("/live/accounts")
@@ -369,72 +365,56 @@ async def upsert_live_account(payload: dict[str, Any] = Body(...)) -> dict[str, 
     uid = str(payload.get("uid", "")).strip()
     if not uid:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="uid required.")
-    _live_accounts[uid] = payload
+    _live_store.upsert_account(payload)
     await _broadcast_live("accounts")
     return payload
 
 
 @app.patch("/live/accounts/{uid}")
 async def patch_live_account(uid: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    rec = _live_accounts.get(uid)
-    if not rec:
-        rec = {"uid": uid}
-        _live_accounts[uid] = rec
-    for key in ("name", "email", "avatarBase64", "verificationStatus", "strikes", "isBanned"):
-        if key in payload:
-            rec[key] = payload[key]
+    rec = _live_store.patch_account(uid, payload)
     await _broadcast_live("accounts")
     return rec
 
 
 @app.get("/live/notifications")
 async def list_live_notifications() -> dict[str, Any]:
-    return {"notifications": _live_notifications}
+    return {"notifications": _live_store.list_notifications()}
 
 
 @app.post("/live/notifications")
 async def create_live_notification(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     nid = str(payload.get("id", "")).strip()
-    if nid and not any(n.get("id") == nid for n in _live_notifications):
-        _live_notifications.insert(0, payload)
+    if nid:
+        _live_store.create_notification(payload)
         await _broadcast_live("notifications")
     return payload
 
 
 @app.patch("/live/notifications/{nid}")
 async def patch_live_notification(nid: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    for n in _live_notifications:
-        if n.get("id") == nid:
-            for key in ("isRead", "requiresPopup"):
-                if key in payload:
-                    n[key] = payload[key]
-            await _broadcast_live("notifications")
-            return n
-    return {"id": nid}
+    rec = _live_store.patch_notification(nid, payload)
+    await _broadcast_live("notifications")
+    return rec
 
 
 @app.delete("/live/notifications/{nid}")
 async def delete_live_notification(nid: str) -> dict[str, Any]:
-    global _live_notifications
-    _live_notifications = [n for n in _live_notifications if n.get("id") != nid]
+    _live_store.delete_notification(nid)
     await _broadcast_live("notifications")
     return {"deleted": nid}
 
 
 @app.post("/live/notifications/user/{user_id}/read-all")
 async def read_all_live_notifications(user_id: str) -> dict[str, Any]:
-    for n in _live_notifications:
-        if n.get("userId") == user_id:
-            n["isRead"] = True
-            n["requiresPopup"] = False
+    _live_store.mark_all_read(user_id)
     await _broadcast_live("notifications")
     return {"ok": True}
 
 
 @app.delete("/live/notifications/user/{user_id}")
 async def clear_user_live_notifications(user_id: str) -> dict[str, Any]:
-    global _live_notifications
-    _live_notifications = [n for n in _live_notifications if n.get("userId") != user_id]
+    _live_store.clear_user_notifications(user_id)
     await _broadcast_live("notifications")
     return {"cleared": user_id}
 
@@ -451,10 +431,10 @@ async def get_artifact(
     lat: float = 33.6844,
     lon: float = 73.0479,
 ) -> Response:
-    bundle = _artifact_cache.get(report_id)
-    if bundle and kind in bundle:
+    blob = _live_store.load_artifact(report_id, kind)
+    if blob is not None:
         media = "application/pdf" if kind == "pdf" else "image/jpeg"
-        return Response(content=bundle[kind], media_type=media)
+        return Response(content=blob, media_type=media)
     if kind == "pdf":
         fallback_rep = {
             "id": report_id,
