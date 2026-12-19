@@ -53,3 +53,30 @@ Running record of all fixes, CV optimizations, UI branches, and reading list add
   - **Fix:** Added `'Rejected'` handling across `StatusTimeline`, `admin_dashboard_screen`, `admin_users_screen`, `admin_report_detail_screen`, and `my_reports_screen`; moved controller init to `initState()` and notification popups to `ref.listen`; wired `geolocator` auto-GPS + "Use GPS" button, pre-read size/extension caps (10 MB img / 25 MB video / 5 MB CNIC & profile), `OfflineBanner`, `openExternalUrlSafely`, `cacheWidth` decoding hints, `48x48` map markers, high-contrast `#92400E` amber banners, detections (`d.damageClass`) & `S/R/N/A/L` breakdown chips, `AndroidManifest.xml` cleartext + `<queries>`, and `onboardingDoneProvider.notifier.set(true)`.
 - **Evidence:** `cd app && flutter analyze --no-fatal-infos && flutter test` (0 errors, 0 warnings, 20 Flutter 3.50 `material.dart` info notices; 5/5 tests passed including `StatusTimeline('Rejected')`, `OfflineBanner`, and local 3-strike auth flow).
 
+---
+
+## Branch `cv/optimize` — Phase 2: CV Methodology, Fairness, 4 GB VRAM & ONNX Benchmark
+
+### Commit 2.1 — Notebook Fairness, Reproducibility, Class-Filter & Viva Documentation
+- **`cv/notebooks/setup.ipynb` & `cv/notebooks/.ipynb_checkpoints/` (deleted stale checkpoints)**
+  - **Seeding (Cell 7, 58, 69):** Added `PYTHONHASHSEED`, `cudnn.deterministic=True`, `cudnn.benchmark=False`, plus deterministic `seed_worker` and `torch.Generator` for DataLoaders.
+  - **Augmentation & resolution parity (Cell 48, 68, 72):** Applied `road_safe_aug` to clean negative (0-box) images; added explicit `min_size=640, max_size=640` option to `build_faster_rcnn` and logged the existing checkpoint's native `800-1333 (native)` resize accurately; zeroed Ultralytics default `scale/translate/erasing` in `abl_yolo11s_no_aug`; fixed hardcoded `pretrained="COCO"` in Cell 63 so `abl_yolo11s_scratch` logs `None`.
+  - **Repair-class leak & signed depth (Cell 80, 89):** Filtered external HF `yolo12s_RDD2022_best.pt` class `4: Repair` detections before SAM and video rendering; switched video residual depth to signed depression `max(0, plane - depth_norm)`.
+  - **Confusion matrix (Cell 86):** Sorted predictions by descending confidence before greedy IoU matching.
+  - **4 GB VRAM recipes & viva docs:** Added `nbs=16` gradient accumulation, `cos_lr=True` cosine schedule, backbone-freeze notes, `WeightedRandomSampler`/Focal Loss notes for `D40` (`2.70×` minority), cited "Why this, why not the alternatives" markdown sections with formulas, **Section 21** (ONNX FP32/INT8 export & benchmark), and **Section 22** (Viva Q&A Summary).
+
+### Commit 2.2 — Re-Measured Fair Evaluation, Clean `abl_yolo11s_res512`, Stratified SAM/Depth & ONNX Benchmark
+- **`abl_yolo11s_res512` retrained cleanly (5 full epochs, `cos_lr=True`):** Replaced aborted 1-epoch `90.5 MB` checkpoint (`val_map50=0.0174`) with complete 5-epoch `18.3 MB` checkpoint (`val_map50=0.0842`, `val_f1=0.1399`, `32.7 ms`, `79.1 MB` VRAM).
+- **Unified `conf=0.001` COCO eval + per-model `val`-calibrated `opt_conf` + batch=1 latency (`cv/results/experiments.csv`, `cv/results/test_results_rdd2022.csv`, `cv/configs/best_detector_config.yaml`):**
+  - `ssdlite320_mobilenet_v3_large` (Baseline, 320px, `opt_conf=0.35`): test `mAP@0.5=0.0764`, `mAP@0.5:0.95=0.0364`, `F1=0.1603`, `49.7 ms`, `30.4 MB` VRAM.
+  - `yolo11s` (CNN, 640px, `opt_conf=0.05`): test `mAP@0.5=0.1153` (was `0.0555`), `mAP@0.5:0.95=0.0320`, `F1=0.1692` (was `0.0000` artifact), `ap_D40=0.0895` (was `0.0396`), `34.2 ms`, `87.2 MB` VRAM.
+  - `rtdetr-l` (Transformer, 640px, `opt_conf=0.30`): test `mAP@0.5=0.1351`, `mAP@0.5:0.95=0.0637`, `F1=0.2249`, `82.0 ms`, `212.1 MB` VRAM.
+  - `fasterrcnn_resnet50_fpn_v2` (Two-Stage CNN, `800-1333 native`, `opt_conf=0.80`): test `mAP@0.5=0.3504`, `mAP@0.5:0.95=0.1659`, `F1=0.4492` (was `0.2285`), `P=0.5984`, `R=0.3596`, `ap_D40=0.1294`, `211.3 ms`, `473.8 MB` VRAM.
+  - External ref `yolo12s_rdd2022_hf` (0-shot, potential RDD2022 overlap, ref only): val `mAP@0.5=0.9809`, `F1=0.9402` at `opt_conf=0.40`.
+- **Stratified 4-country SAM + signed-depression Depth (`cv/results/sam_mask_eval.csv`, `cv/results/depth_ablation.csv`):** 3 images each from China, Czech, India, Japan; 1 `Repair` detection filtered out; **3/12 images changed severity tier** with signed depression depth.
+- **ONNX Export & Quantization Benchmark (`cv/results/onnx_export_benchmark.csv`, `yolo11s_ep5`, batch=1, 640px):**
+  - PyTorch FP32 (RTX 3050 CUDA): `18.29 MB`, `38.79 ms` median (`p95=39.77 ms`).
+  - PyTorch FP16 (RTX 3050 CUDA): `18.29 MB`, `40.33 ms` median (`p95=40.93 ms`).
+  - ONNX Runtime CPU FP32: `36.14 MB`, `292.24 ms` median (`p95=296.91 ms`).
+  - ONNX Runtime CPU INT8 (dynamic `QUInt8`): `9.39 MB` (−49% vs PyTorch, −74% vs ONNX FP32), `417.80 ms` median (`p95=422.42 ms`).
+
