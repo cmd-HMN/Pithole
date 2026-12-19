@@ -57,19 +57,26 @@ def compute_surface_residual_depth(
     plane = cv2.GaussianBlur(depth_norm, (0, 0), sigmaX=sigma, sigmaY=sigma)
     residual = np.abs(plane - depth_norm)
 
-    lo = float(np.percentile(residual, 10))
-    hi = float(np.percentile(residual, 99))
+    # Normalize strictly on the road ROI (lower-center) so sky/horizon/trees do not squash potholes
+    roi = residual[int(h * 0.45) : int(h * 0.92), int(w * 0.15) : int(w * 0.85)]
+    lo = float(np.percentile(roi, 15)) if roi.size else float(np.percentile(residual, 15))
+    hi = float(np.percentile(roi, 98)) if roi.size else float(np.percentile(residual, 98))
     res_norm = np.clip((residual - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
 
     # Local contrast enhancement (CLAHE) so subtle road depressions remain crisp
-    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
     res_u8 = clahe.apply(np.clip(res_norm * 255.0, 0, 255).astype(np.uint8))
     heat_bgr = cv2.applyColorMap(res_u8, cv2.COLORMAP_INFERNO)
+
+    # Softly dim non-road upper sky region (top 32%) so attention stays on the pavement
+    sky_h = int(h * 0.32)
+    if sky_h > 0:
+        heat_bgr[:sky_h] = (heat_bgr[:sky_h].astype(np.float32) * 0.45).astype(np.uint8)
 
     if bgr_bg is not None:
         bg_resized = cv2.resize(bgr_bg, (w, h)) if bgr_bg.shape[:2] != (h, w) else bgr_bg
         gray3 = cv2.cvtColor(cv2.cvtColor(bg_resized, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
-        heat_bgr = cv2.addWeighted(heat_bgr, 0.72, gray3, 0.28, 0)
+        heat_bgr = cv2.addWeighted(heat_bgr, 0.76, gray3, 0.24, 0)
 
     return res_u8.astype(np.float32) / 255.0, heat_bgr
 
