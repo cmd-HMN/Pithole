@@ -10,6 +10,7 @@ from typing import Any
 import torch
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from .agent.graph import build_prioritization_graph, deterministic_narrative, make_groq_drafter
 from .agent.tools import compute_priority_formula, encode_geohash
@@ -551,6 +552,10 @@ async def get_artifact(
     lat: float = 33.6844,
     lon: float = 73.0479,
 ) -> Response:
+    if kind == "video":
+        vpath = _live_store.artifact_path(report_id, "video")
+        if vpath is not None:
+            return FileResponse(vpath, media_type="video/mp4", filename=f"{report_id}_analyzed.mp4")
     blob = _live_store.load_artifact(report_id, kind)
     if blob is not None:
         media = (

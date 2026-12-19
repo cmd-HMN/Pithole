@@ -201,12 +201,14 @@ class LiveStore:
         if video:
             (target / "analyzed.mp4").write_bytes(video)
 
-    def load_artifact(self, report_id: str, kind: str) -> bytes | None:
+    def artifact_path(self, report_id: str, kind: str) -> Path | None:
         fname = self._artifact_filename(kind)
         if not fname:
             return None
         safe_id = Path(report_id).name
         path = self.artifacts_dir / safe_id / fname
-        if path.exists():
-            return path.read_bytes()
-        return None
+        return path if path.exists() else None
+
+    def load_artifact(self, report_id: str, kind: str) -> bytes | None:
+        path = self.artifact_path(report_id, kind)
+        return path.read_bytes() if path is not None else None

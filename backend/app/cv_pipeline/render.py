@@ -38,12 +38,50 @@ def render_annotated_overlay(rgb: np.ndarray, detections: list[dict], union_mask
     return encode_rgb_jpeg(canvas)
 
 
-def render_depth_heatmap(depth_map: np.ndarray, target_hw: tuple[int, int]) -> bytes:
-    """Colorize relative depth map with Turbo colormap at target (H, W)."""
+def compute_surface_residual_depth(
+    depth_map: np.ndarray,
+    target_hw: tuple[int, int],
+    bgr_bg: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Subtract smooth road-plane perspective trend so potholes/cracks pop out vividly.
+
+    Returns (residual_norm [H, W] in 0..1, colorized_bgr [H, W, 3]).
+    """
     h, w = target_hw
-    resized = cv2.resize(depth_map.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
-    norm = ((resized - resized.min()) / (resized.max() - resized.min() + 1e-6) * 255.0).astype(np.uint8)
-    bgr = cv2.applyColorMap(norm, cv2.COLORMAP_TURBO)
+    resized = cv2.resize(depth_map.astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
+    d_min, d_max = float(resized.min()), float(resized.max())
+    depth_norm = (resized - d_min) / max(d_max - d_min, 1e-6)
+
+    # Remove global perspective slope (sky->foreground) via large Gaussian surface plane
+    sigma = max(15.0, min(h, w) * 0.045)
+    plane = cv2.GaussianBlur(depth_norm, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    residual = np.abs(plane - depth_norm)
+
+    lo = float(np.percentile(residual, 10))
+    hi = float(np.percentile(residual, 99))
+    res_norm = np.clip((residual - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
+
+    # Local contrast enhancement (CLAHE) so subtle road depressions remain crisp
+    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+    res_u8 = clahe.apply(np.clip(res_norm * 255.0, 0, 255).astype(np.uint8))
+    heat_bgr = cv2.applyColorMap(res_u8, cv2.COLORMAP_INFERNO)
+
+    if bgr_bg is not None:
+        bg_resized = cv2.resize(bgr_bg, (w, h)) if bgr_bg.shape[:2] != (h, w) else bgr_bg
+        gray3 = cv2.cvtColor(cv2.cvtColor(bg_resized, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+        heat_bgr = cv2.addWeighted(heat_bgr, 0.72, gray3, 0.28, 0)
+
+    return res_u8.astype(np.float32) / 255.0, heat_bgr
+
+
+def render_depth_heatmap(
+    depth_map: np.ndarray,
+    target_hw: tuple[int, int],
+    rgb: np.ndarray | None = None,
+) -> bytes:
+    """Colorize road-surface residual depth heatmap at target (H, W)."""
+    bgr_bg = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR) if rgb is not None else None
+    _, bgr = compute_surface_residual_depth(depth_map, target_hw, bgr_bg=bgr_bg)
     ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
     if not ok:
         raise RuntimeError("Failed to encode depth heatmap JPEG")

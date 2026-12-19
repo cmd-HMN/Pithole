@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -15,7 +17,7 @@ from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 from ultralytics import SAM, YOLO
 
 from .preprocessing import cap_max_dimension, load_image_rgb_exif_safe
-from .render import render_annotated_overlay, render_depth_heatmap
+from .render import compute_surface_residual_depth, render_annotated_overlay, render_depth_heatmap
 from .severity import SeverityResult, compute_mask_ring_depth_score, compute_severity, load_severity_config
 
 TARGET_CLASS_NAMES = {"D00", "D10", "D20", "D40"}
@@ -165,7 +167,7 @@ class RoadDamageCVPipeline:
             config=self.severity_cfg,
         )
         annotated_jpeg = render_annotated_overlay(rgb, [d.to_dict() for d in detections], union_mask)
-        depth_jpeg = render_depth_heatmap(depth_map, rgb.shape[:2])
+        depth_jpeg = render_depth_heatmap(depth_map, rgb.shape[:2], rgb=rgb)
         peak_vram = torch.cuda.max_memory_allocated() / (1024**2) if self.device.type == "cuda" else 0.0
 
         return AnalysisResult(
@@ -185,19 +187,17 @@ class RoadDamageCVPipeline:
         )
 
     @staticmethod
-    def _box_depth_score(depth_norm: np.ndarray, bbox: list[float]) -> float:
-        h, w = depth_norm.shape[:2]
+    def _box_depth_score(residual_norm: np.ndarray, bbox: list[float]) -> float:
+        h, w = residual_norm.shape[:2]
         x1 = max(0, min(w - 1, int(bbox[0])))
         y1 = max(0, min(h - 1, int(bbox[1])))
         x2 = max(x1 + 1, min(w, int(bbox[2])))
         y2 = max(y1 + 1, min(h, int(bbox[3])))
-        inner = depth_norm[y1:y2, x1:x2]
+        inner = residual_norm[y1:y2, x1:x2]
         if inner.size == 0:
             return 0.0
-        pad = max(8, int(0.15 * max(x2 - x1, y2 - y1)))
-        ring = depth_norm[max(0, y1 - pad) : min(h, y2 + pad), max(0, x1 - pad) : min(w, x2 + pad)]
-        contrast = abs(float(np.median(ring)) - float(np.percentile(inner, 20)))
-        return round(float(np.clip(contrast * 3.0, 0.0, 1.0)), 3)
+        # High-percentile local surface depression inside the damage bounding box
+        return round(float(np.clip(np.percentile(inner, 85), 0.0, 1.0)), 2)
 
     @staticmethod
     def _draw_video_boxes(img_bgr: np.ndarray, items: list[tuple[DetectionItem, float]]) -> np.ndarray:
@@ -254,12 +254,9 @@ class RoadDamageCVPipeline:
                         dets = self._run_detector(rgb)
                         depth_raw = self._run_depth(rgb)
                         h, w = frame_bgr.shape[:2]
-                        depth_resized = cv2.resize(depth_raw, (w, h), interpolation=cv2.INTER_CUBIC)
-                        dmin, dmax = float(depth_resized.min()), float(depth_resized.max())
-                        depth_norm = (depth_resized - dmin) / max(dmax - dmin, 1e-6)
-                        depth_color = cv2.applyColorMap(np.clip(depth_norm * 255.0, 0, 255).astype(np.uint8), cv2.COLORMAP_TURBO)
+                        residual_norm, depth_color = compute_surface_residual_depth(depth_raw, (h, w), bgr_bg=frame_bgr)
 
-                        paired = [(d, self._box_depth_score(depth_norm, d.bbox)) for d in dets]
+                        paired = [(d, self._box_depth_score(residual_norm, d.bbox)) for d in dets]
                         for d, _ in paired:
                             if d.cls_name in class_counts:
                                 class_counts[d.cls_name] += 1
@@ -275,8 +272,8 @@ class RoadDamageCVPipeline:
                         cv2.rectangle(comp, (0, 0), (1280, 34), (15, 23, 42), -1)
                         hud = (
                             f"Frame {frame_idx:03d} | {live_fps:.1f} FPS | "
-                            f"Dets: {len(dets)} | Max Depth: {max_d:.2f}  "
-                            "[LEFT: RGB + DXX]   [RIGHT: Depth Anything V2 Small]"
+                            f"Dets: {len(dets)} | Peak Relief: {max_d:.2f}  "
+                            "[LEFT: RGB + DXX]   [RIGHT: Surface Depression Depth]"
                         )
                         cv2.putText(comp, hud, (12, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (245, 248, 255), 1, cv2.LINE_AA)
                         writer.write(comp)
@@ -304,7 +301,38 @@ class RoadDamageCVPipeline:
                 raise ValueError("Failed to encode peak video frame.")
             peak_jpeg = enc_buf.tobytes()
             peak_result = self.analyze(peak_jpeg)
-            out_mp4 = out_path.read_bytes() if out_path.exists() else b""
+
+            # Transcode OpenCV mp4v -> browser-compatible H.264 (yuv420p + faststart)
+            final_mp4 = out_path
+            ffmpeg_bin = shutil.which("ffmpeg")
+            if ffmpeg_bin and out_path.exists():
+                h264_path = Path(tmpdir) / "analyzed_h264.mp4"
+                proc = subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-i",
+                        str(out_path),
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-crf",
+                        "23",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-movflags",
+                        "+faststart",
+                        str(h264_path),
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                if proc.returncode == 0 and h264_path.exists() and h264_path.stat().st_size > 0:
+                    final_mp4 = h264_path
+
+            out_mp4 = final_mp4.read_bytes() if final_mp4.exists() else b""
             avg_fps = round(float(np.mean(fps_samples)), 2) if fps_samples else 0.0
 
             return VideoAnalysisResult(
