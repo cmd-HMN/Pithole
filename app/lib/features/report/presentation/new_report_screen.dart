@@ -72,6 +72,38 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
     }
   }
 
+  void _showMediaSheet(ImageSource source) {
+    final isCam = source == ImageSource.camera;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_outlined),
+              title: Text(isCam ? 'Take Photo' : 'Upload Photo'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickMedia(isVideo: false, source: source);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_outlined),
+              title: Text(isCam ? 'Record Video (up to 10s)' : 'Upload Video'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickMedia(isVideo: true, source: source);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _removeImage() {
     setState(() {
       _imageBytes = null;
@@ -292,9 +324,9 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                   children: [
                     Icon(Icons.add_photo_alternate_outlined, size: 38, color: cs.primary),
                     const SizedBox(height: 8),
-                    const Text('Add a road damage photo', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                    const Text('Add road damage photo or video', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
                     const SizedBox(height: 2),
-                    const Text('Camera, Gallery, or short Video', style: TextStyle(fontSize: 12)),
+                    const Text('Use Camera or Upload from Gallery', style: TextStyle(fontSize: 12)),
                   ],
                 ),
               ),
@@ -304,25 +336,17 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => _pickMedia(isVideo: false, source: ImageSource.camera),
+                  onPressed: () => _showMediaSheet(ImageSource.camera),
                   icon: const Icon(Icons.camera_alt_outlined, size: 18),
                   label: const Text('Camera'),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => _pickMedia(isVideo: false, source: ImageSource.gallery),
+                  onPressed: () => _showMediaSheet(ImageSource.gallery),
                   icon: const Icon(Icons.photo_library_outlined, size: 18),
-                  label: const Text('Gallery'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _pickMedia(isVideo: true, source: ImageSource.camera),
-                  icon: const Icon(Icons.videocam_outlined, size: 18),
-                  label: const Text('Video'),
+                  label: const Text('Upload from Gallery'),
                 ),
               ),
             ],
