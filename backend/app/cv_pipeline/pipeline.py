@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import tempfile
@@ -20,7 +21,63 @@ from .preprocessing import cap_max_dimension, load_image_rgb_exif_safe
 from .render import compute_surface_residual_depth, render_annotated_overlay, render_depth_heatmap
 from .severity import SeverityResult, compute_mask_ring_depth_score, compute_severity, load_severity_config
 
+logger = logging.getLogger(__name__)
 TARGET_CLASS_NAMES = {"D00", "D10", "D20", "D40"}
+
+
+def fit_preserve_aspect(img: np.ndarray, target_w: int = 640, target_h: int = 360) -> np.ndarray:
+    """Resize preserving aspect ratio with dark letterboxing so portrait videos are not stretched."""
+    h, w = img.shape[:2]
+    scale = min(target_w / max(w, 1), target_h / max(h, 1))
+    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+    resized = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR)
+    canvas = np.zeros((target_h, target_w, 3), dtype=np.uint8)
+    ox, oy = (target_w - nw) // 2, (target_h - nh) // 2
+    canvas[oy : oy + nh, ox : ox + nw] = resized
+    return canvas
+
+
+def transcode_to_h264_bytes(raw_mp4_bytes: bytes, timeout_sec: float = 60.0) -> bytes:
+    """Transcode OpenCV mp4v bytes to browser-playable H.264 (yuv420p + faststart)."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin or not raw_mp4_bytes:
+        return raw_mp4_bytes
+    with tempfile.TemporaryDirectory() as tmpdir:
+        in_path = Path(tmpdir) / "raw.mp4"
+        out_path = Path(tmpdir) / "h264.mp4"
+        in_path.write_bytes(raw_mp4_bytes)
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(in_path),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "23",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "+faststart",
+                    str(out_path),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=timeout_sec,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            logger.warning("ffmpeg transcode timed out after %.1fs; keeping raw MP4", timeout_sec)
+            return raw_mp4_bytes
+        if proc.returncode == 0 and out_path.exists() and out_path.stat().st_size > 0:
+            return out_path.read_bytes()
+        stderr_tail = (proc.stderr or b"").decode("utf-8", errors="replace")[-300:]
+        logger.warning("ffmpeg transcode failed (rc=%s): %s", proc.returncode, stderr_tail)
+        return raw_mp4_bytes
 
 
 @dataclass(frozen=True)
@@ -94,8 +151,10 @@ class RoadDamageCVPipeline:
             self.depth_model = self.depth_model.to(self.device)
 
     def _run_detector(self, rgb: np.ndarray) -> list[DetectionItem]:
+        # Ultralytics expects OpenCV BGR order when given a NumPy array (internally flips to RGB).
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         res = self.detector.predict(
-            rgb,
+            bgr,
             imgsz=640,
             conf=self.conf_threshold,
             device=0 if self.device.type == "cuda" else "cpu",
@@ -118,12 +177,13 @@ class RoadDamageCVPipeline:
         h, w = rgb.shape[:2]
         if not detections:
             return np.zeros((h, w), dtype=np.uint8)
+        # Ultralytics SAM predictor also assumes OpenCV BGR order for NumPy arrays.
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         bboxes = [d.bbox for d in detections]
         res = self.sam.predict(
-            rgb,
+            bgr,
             bboxes=bboxes,
             device=0 if self.device.type == "cuda" else "cpu",
-            half=self.use_fp16,
             verbose=False,
         )[0]
         if res.masks is None or len(res.masks.data) == 0:
@@ -131,14 +191,15 @@ class RoadDamageCVPipeline:
         return (res.masks.data.cpu().numpy() > 0.5).any(axis=0).astype(np.uint8)
 
     @torch.inference_mode()
-    def _run_depth(self, rgb: np.ndarray) -> np.ndarray:
-        if self.low_vram_sequential:
+    def _run_depth(self, rgb: np.ndarray, *, keep_on_gpu: bool = False) -> np.ndarray:
+        offload_after = self.low_vram_sequential and not keep_on_gpu
+        if self.low_vram_sequential and not keep_on_gpu:
             self.depth_model.to(self.device)
         inputs = self.depth_processor(images=Image.fromarray(rgb), return_tensors="pt").to(self.device)
         if self.use_fp16:
             inputs = {k: v.to(torch.float16) if v.is_floating_point() else v for k, v in inputs.items()}
         depth = self.depth_model(**inputs).predicted_depth.squeeze().float().cpu().numpy()
-        if self.low_vram_sequential:
+        if offload_after:
             self.depth_model.to("cpu")
             torch.cuda.empty_cache()
         return depth
@@ -153,6 +214,8 @@ class RoadDamageCVPipeline:
         detections = self._run_detector(rgb)
         t1 = time.perf_counter()
         union_mask = self._run_sam(rgb, detections)
+        if self.low_vram_sequential and self.device.type == "cuda":
+            torch.cuda.empty_cache()
         t2 = time.perf_counter()
         depth_map = self._run_depth(rgb)
         t3 = time.perf_counter()
@@ -213,7 +276,13 @@ class RoadDamageCVPipeline:
             cv2.putText(canvas, tag, (x1 + 5, ty1 + th + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (15, 15, 15), 2, cv2.LINE_AA)
         return canvas
 
-    def analyze_video(self, video_bytes: bytes, max_sampled_frames: int = 45) -> VideoAnalysisResult:
+    def analyze_video(
+        self,
+        video_bytes: bytes,
+        max_sampled_frames: int = 45,
+        *,
+        transcode_h264: bool = True,
+    ) -> VideoAnalysisResult:
         with tempfile.TemporaryDirectory() as tmpdir:
             in_path = Path(tmpdir) / "input.mp4"
             out_path = Path(tmpdir) / "analyzed.mp4"
@@ -223,11 +292,17 @@ class RoadDamageCVPipeline:
             if not cap.isOpened():
                 raise ValueError("Could not decode uploaded video.")
 
-            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
-            stride = max(1, total_frames // max(1, max_sampled_frames))
+            if total_frames <= 0:
+                stride = 3
+            else:
+                stride = max(1, total_frames // max(1, max_sampled_frames))
             out_fps = max(2.0, src_fps / stride)
             writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), out_fps, (1280, 360))
+            if not writer.isOpened():
+                cap.release()
+                raise RuntimeError("Could not open video writer for annotated output.")
 
             class_counts = {"D00": 0, "D10": 0, "D20": 0, "D40": 0}
             frames_analyzed = 0
@@ -238,10 +313,8 @@ class RoadDamageCVPipeline:
             best_frame_idx = 0
             frame_idx = 0
 
-            # Keep depth model on GPU during video loop for speed
-            prev_seq = self.low_vram_sequential
-            if self.device.type == "cuda":
-                self.low_vram_sequential = False
+            # Keep depth model on GPU during video loop without mutating instance flag (thread-safe).
+            if self.low_vram_sequential and self.device.type == "cuda":
                 self.depth_model.to(self.device)
             try:
                 while True:
@@ -252,7 +325,7 @@ class RoadDamageCVPipeline:
                         t0 = time.perf_counter()
                         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                         dets = self._run_detector(rgb)
-                        depth_raw = self._run_depth(rgb)
+                        depth_raw = self._run_depth(rgb, keep_on_gpu=True)
                         h, w = frame_bgr.shape[:2]
                         residual_norm, depth_color = compute_surface_residual_depth(depth_raw, (h, w), bgr_bg=frame_bgr)
 
@@ -266,8 +339,8 @@ class RoadDamageCVPipeline:
                         live_fps = 1000.0 / max(dt_ms, 1e-3)
                         fps_samples.append(live_fps)
 
-                        left = cv2.resize(self._draw_video_boxes(frame_bgr, paired), (640, 360))
-                        right = cv2.resize(self._draw_video_boxes(depth_color, paired), (640, 360))
+                        left = fit_preserve_aspect(self._draw_video_boxes(frame_bgr, paired), 640, 360)
+                        right = fit_preserve_aspect(self._draw_video_boxes(depth_color, paired), 640, 360)
                         comp = np.hstack([left, right])
                         cv2.rectangle(comp, (0, 0), (1280, 34), (15, 23, 42), -1)
                         hud = (
@@ -288,8 +361,7 @@ class RoadDamageCVPipeline:
             finally:
                 cap.release()
                 writer.release()
-                self.low_vram_sequential = prev_seq
-                if prev_seq and self.device.type == "cuda":
+                if self.low_vram_sequential and self.device.type == "cuda":
                     self.depth_model.to("cpu")
                     torch.cuda.empty_cache()
 
@@ -302,37 +374,8 @@ class RoadDamageCVPipeline:
             peak_jpeg = enc_buf.tobytes()
             peak_result = self.analyze(peak_jpeg)
 
-            # Transcode OpenCV mp4v -> browser-compatible H.264 (yuv420p + faststart)
-            final_mp4 = out_path
-            ffmpeg_bin = shutil.which("ffmpeg")
-            if ffmpeg_bin and out_path.exists():
-                h264_path = Path(tmpdir) / "analyzed_h264.mp4"
-                proc = subprocess.run(
-                    [
-                        ffmpeg_bin,
-                        "-y",
-                        "-i",
-                        str(out_path),
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "veryfast",
-                        "-crf",
-                        "23",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-movflags",
-                        "+faststart",
-                        str(h264_path),
-                    ],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                )
-                if proc.returncode == 0 and h264_path.exists() and h264_path.stat().st_size > 0:
-                    final_mp4 = h264_path
-
-            out_mp4 = final_mp4.read_bytes() if final_mp4.exists() else b""
+            raw_mp4 = out_path.read_bytes() if out_path.exists() else b""
+            out_mp4 = transcode_to_h264_bytes(raw_mp4) if transcode_h264 else raw_mp4
             avg_fps = round(float(np.mean(fps_samples)), 2) if fps_samples else 0.0
 
             return VideoAnalysisResult(
