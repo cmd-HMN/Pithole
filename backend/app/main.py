@@ -1,24 +1,32 @@
-"""FastAPI backend exposing /health, /analyze, /prioritize, and /report/{id}."""
+"""FastAPI backend exposing CV inference, LangGraph prioritization, PDF reports, auth, and live WebSocket sync."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import logging
+import math
+import threading
+import uuid
+from collections import OrderedDict
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect, status
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from PIL import UnidentifiedImageError
 
-from .agent.graph import build_prioritization_graph, deterministic_narrative, make_groq_drafter
-from .agent.tools import compute_priority_formula, encode_geohash
+from .agent.graph import build_prioritization_graph, make_groq_drafter
+from .agent.tools import encode_geohash, query_overpass_sensitive_poi
 from .auth import AuthUser, get_current_user
 from .config import settings
 from .cv_pipeline import RoadDamageCVPipeline
+from .cv_pipeline.pipeline import transcode_to_h264_bytes
 from .firebase_client import FirebaseService
-from .live_store import LiveStore
+from .live_store import LiveStore, sanitize_account, verify_password
 from .pdf_generator import generate_repair_report_pdf
 from .schemas import (
     AnalyzeRequest,
@@ -30,20 +38,95 @@ from .schemas import (
     SeveritySchema,
 )
 
-app = FastAPI(title="Pithole Road Damage AI Backend", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-gpu_semaphore = asyncio.Semaphore(1)
+logger = logging.getLogger(__name__)
+MAX_IMAGE_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_PDF_CACHE_ENTRIES = 50
+ALLOWED_ROAD_TYPES = {"main road", "collector", "street"}
 
+gpu_semaphore = asyncio.Semaphore(1)
+_init_lock = threading.Lock()
 _firebase: FirebaseService | None = None
 _pipeline: RoadDamageCVPipeline | None = None
-_pdf_cache: dict[str, bytes] = {}
+_pdf_cache: OrderedDict[str, bytes] = OrderedDict()
 _live_store = LiveStore(settings.repo_root / "data" / "live_store")
 _ws_clients: set[WebSocket] = set()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _live_store.ensure_default_admin(settings.default_admin_email, settings.default_admin_password)
+    yield
+
+
+app = FastAPI(title="Pithole Road Damage AI Backend", version="1.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Session-Token"],
+)
+
+
+def _cache_pdf(report_id: str, pdf_bytes: bytes) -> None:
+    _pdf_cache[report_id] = pdf_bytes
+    _pdf_cache.move_to_end(report_id)
+    while len(_pdf_cache) > MAX_PDF_CACHE_ENTRIES:
+        _pdf_cache.popitem(last=False)
+
+
+def _validate_geo_and_road(road_type: str, latitude: float, longitude: float) -> str:
+    rt = road_type.strip().lower()
+    if rt not in ALLOWED_ROAD_TYPES:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid road_type: {road_type!r}")
+    if not (math.isfinite(latitude) and -90.0 <= latitude <= 90.0):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid latitude.")
+    if not (math.isfinite(longitude) and -180.0 <= longitude <= 180.0):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid longitude.")
+    return rt
+
+
+async def _read_upload_capped(file: UploadFile, max_bytes: int, label: str) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"{label} exceeds maximum allowed size ({max_bytes // (1024 * 1024)} MB).",
+            )
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Empty {label.lower()} upload.")
+    return raw
+
+
+def _require_session(x_session_token: str | None = Header(default=None)) -> dict[str, str]:
+    if not x_session_token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing session token.")
+    session = _live_store.get_session(x_session_token)
+    if not session:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired session token.")
+    return session
+
+
+def _require_admin_session(session: dict[str, str] = Depends(_require_session)) -> dict[str, str]:
+    if session.get("role") != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
+    return session
+
+
+async def _send_ws_safe(ws: WebSocket, payload: dict[str, Any]) -> WebSocket | None:
+    try:
+        await asyncio.wait_for(ws.send_json(payload), timeout=3.0)
+        return None
+    except Exception:
+        return ws
 
 
 async def _broadcast_live(topic: str) -> None:
@@ -51,19 +134,15 @@ async def _broadcast_live(topic: str) -> None:
         return
     payload: dict[str, Any] = {"type": topic}
     if topic == "reports":
-        payload["reports"] = _live_store.list_reports()
+        payload["reports"] = await asyncio.to_thread(_live_store.list_reports)
     elif topic == "accounts":
-        payload["accounts"] = _live_store.list_accounts()
+        payload["accounts"] = await asyncio.to_thread(_live_store.list_accounts, include_cnic=False)
     elif topic == "notifications":
-        payload["notifications"] = _live_store.list_notifications()
-    dead: list[WebSocket] = []
-    for ws in list(_ws_clients):
-        try:
-            await ws.send_json(payload)
-        except Exception:
-            dead.append(ws)
-    for ws in dead:
-        _ws_clients.discard(ws)
+        payload["notifications"] = await asyncio.to_thread(_live_store.list_notifications)
+    results = await asyncio.gather(*(_send_ws_safe(ws, payload) for ws in list(_ws_clients)), return_exceptions=True)
+    for dead in results:
+        if isinstance(dead, WebSocket):
+            _ws_clients.discard(dead)
 
 
 @app.websocket("/ws/live")
@@ -71,13 +150,21 @@ async def live_websocket(websocket: WebSocket) -> None:
     await websocket.accept()
     _ws_clients.add(websocket)
     try:
-        await websocket.send_json(
-            {
-                "type": "snapshot",
-                "reports": _live_store.list_reports(),
-                "accounts": _live_store.list_accounts(),
-                "notifications": _live_store.list_notifications(),
-            }
+        reports, accounts, notifications = await asyncio.gather(
+            asyncio.to_thread(_live_store.list_reports),
+            asyncio.to_thread(_live_store.list_accounts, include_cnic=False),
+            asyncio.to_thread(_live_store.list_notifications),
+        )
+        await asyncio.wait_for(
+            websocket.send_json(
+                {
+                    "type": "snapshot",
+                    "reports": reports,
+                    "accounts": accounts,
+                    "notifications": notifications,
+                }
+            ),
+            timeout=5.0,
         )
         while True:
             await websocket.receive_text()
@@ -88,30 +175,67 @@ async def live_websocket(websocket: WebSocket) -> None:
 def get_firebase() -> FirebaseService:
     global _firebase
     if _firebase is None:
-        _firebase = FirebaseService(settings.firebase_service_account_path, settings.firebase_storage_bucket)
+        with _init_lock:
+            if _firebase is None:
+                _firebase = FirebaseService(settings.firebase_service_account_path, settings.firebase_storage_bucket)
     return _firebase
 
 
 def get_pipeline() -> RoadDamageCVPipeline:
     global _pipeline
     if _pipeline is None:
-        root = settings.repo_root
-        det = root / settings.detector_weights_path
-        sam = root / settings.sam_weights_path
-        sev = root / settings.severity_config_path
-        _pipeline = RoadDamageCVPipeline(
-            detector_weights=det,
-            sam_weights=sam,
-            severity_config_path=sev if sev.exists() else None,
-            low_vram_sequential=settings.low_vram_sequential,
-            max_image_dim=settings.max_image_dim,
-        )
+        with _init_lock:
+            if _pipeline is None:
+                root = settings.repo_root
+                det = root / settings.detector_weights_path
+                sam = root / settings.sam_weights_path
+                sev = root / settings.severity_config_path
+                _pipeline = RoadDamageCVPipeline(
+                    detector_weights=det,
+                    sam_weights=sam,
+                    severity_config_path=sev if sev.exists() else None,
+                    low_vram_sequential=settings.low_vram_sequential,
+                    max_image_dim=settings.max_image_dim,
+                    conf_threshold=settings.detector_conf_threshold,
+                )
     return _pipeline
 
 
 def _authorize_report_access(report: dict[str, Any], user: AuthUser) -> None:
     if user.role != "admin" and report.get("userId") != user.uid:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied for this report.")
+
+
+def _overpass_with_settings(lat: float, lon: float) -> tuple[int, bool]:
+    return query_overpass_sensitive_poi(
+        lat,
+        lon,
+        overpass_url=settings.overpass_url,
+        timeout_s=settings.overpass_timeout_seconds,
+    )
+
+
+def _run_live_prioritization(report_dict: dict[str, Any], existing_reports: list[dict[str, Any]]) -> dict[str, Any]:
+    drafter = make_groq_drafter(settings.groq_api_key, settings.groq_model)
+    graph = build_prioritization_graph(
+        load_report_fn=lambda _rid: report_dict,
+        query_nearby_fn=lambda _prefixes: existing_reports,
+        overpass_fn=_overpass_with_settings,
+        llm_draft_fn=drafter,
+    )
+    final_state = graph.invoke({"report_id": str(report_dict["id"])})
+    f = final_state["formula"]
+    return {
+        "score": f["P"],
+        "reasoning": final_state["reasoning"],
+        "suggestedAction": final_state["suggested_action"],
+        "nearbyCount": len(final_state.get("nearby_reports", [])),
+        "isDuplicate": bool(final_state.get("is_duplicate", False)),
+        "duplicateOf": final_state.get("duplicate_of"),
+        "osmLookupFailed": bool(final_state.get("osm_failed", False)),
+        "llmFailed": bool(final_state.get("llm_failed", False)),
+        "breakdown": f,
+    }
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -126,7 +250,7 @@ async def analyze_report(
     fb: FirebaseService = Depends(get_firebase),
     pipe: RoadDamageCVPipeline = Depends(get_pipeline),
 ) -> AnalyzeResponse:
-    report = fb.get_report(req.reportId)
+    report = await asyncio.to_thread(fb.get_report, req.reportId)
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
     _authorize_report_access(report, user)
@@ -135,13 +259,23 @@ async def analyze_report(
     if not img_url:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Report has no imageUrl.")
 
-    raw_bytes = await asyncio.to_thread(fb.download_bytes, str(img_url))
+    try:
+        raw_bytes = await asyncio.to_thread(fb.download_bytes, str(img_url))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Failed to download imageUrl for %s: %s", req.reportId, exc)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Failed to download report image.") from exc
+
     async with gpu_semaphore:
-        result = await asyncio.to_thread(pipe.analyze, raw_bytes)
+        try:
+            result = await asyncio.to_thread(pipe.analyze, raw_bytes)
+        except (UnidentifiedImageError, ValueError) as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid image: {exc}") from exc
 
     uid = str(report.get("userId", user.uid))
-    ann_url = fb.upload_bytes(f"reports/{uid}/{req.reportId}/annotated.jpg", result.annotated_jpeg, "image/jpeg")
-    depth_url = fb.upload_bytes(f"reports/{uid}/{req.reportId}/depth.jpg", result.depth_jpeg, "image/jpeg")
+    ann_url = await asyncio.to_thread(fb.upload_bytes, f"reports/{uid}/{req.reportId}/annotated.jpg", result.annotated_jpeg, "image/jpeg")
+    depth_url = await asyncio.to_thread(fb.upload_bytes, f"reports/{uid}/{req.reportId}/depth.jpg", result.depth_jpeg, "image/jpeg")
 
     dets_json = [d.to_dict() for d in result.detections]
     sev_schema = SeveritySchema(
@@ -150,7 +284,8 @@ async def analyze_report(
         confidence=result.severity.confidence,
         needsManualReview=result.severity.needs_manual_review,
     )
-    fb.update_report(
+    await asyncio.to_thread(
+        fb.update_report,
         req.reportId,
         {
             "status": "Analyzed",
@@ -162,12 +297,13 @@ async def analyze_report(
             "depthImageUrl": depth_url,
         },
     )
-    token = fb.get_user_fcm_token(uid)
-    fb.send_fcm_notification(
+    token = await asyncio.to_thread(fb.get_user_fcm_token, uid)
+    await asyncio.to_thread(
+        fb.send_fcm_notification,
         token,
-        title="Road Damage Analyzed",
-        body=f"Severity: {sev_schema.label} (area {result.area_percent:.1f}%)",
-        data={"reportId": req.reportId, "status": "Analyzed"},
+        "Road Damage Analyzed",
+        f"Severity: {sev_schema.label} (area {result.area_percent:.1f}%)",
+        {"reportId": req.reportId, "status": "Analyzed"},
     )
     return AnalyzeResponse(
         reportId=req.reportId,
@@ -187,7 +323,7 @@ async def prioritize_report(
     user: AuthUser = Depends(get_current_user),
     fb: FirebaseService = Depends(get_firebase),
 ) -> PrioritizeResponse:
-    report = fb.get_report(req.reportId)
+    report = await asyncio.to_thread(fb.get_report, req.reportId)
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
     _authorize_report_access(report, user)
@@ -196,6 +332,7 @@ async def prioritize_report(
     graph = build_prioritization_graph(
         load_report_fn=lambda rid: fb.get_report(rid) or report,
         query_nearby_fn=fb.query_reports_by_geohash_prefixes,
+        overpass_fn=_overpass_with_settings,
         llm_draft_fn=drafter,
     )
     final_state = await asyncio.to_thread(graph.invoke, {"report_id": req.reportId})
@@ -221,12 +358,12 @@ async def prioritize_report(
         "breakdown": breakdown.model_dump(),
     }
     report_with_pri = {**report, "priority": priority_payload}
-    pdf_bytes = generate_repair_report_pdf(report_with_pri)
-    _pdf_cache[req.reportId] = pdf_bytes
+    pdf_bytes = await asyncio.to_thread(generate_repair_report_pdf, report_with_pri)
+    _cache_pdf(req.reportId, pdf_bytes)
     uid = str(report.get("userId", user.uid))
-    pdf_url = fb.upload_bytes(f"reports/{uid}/{req.reportId}/repair_report.pdf", pdf_bytes, "application/pdf")
+    pdf_url = await asyncio.to_thread(fb.upload_bytes, f"reports/{uid}/{req.reportId}/repair_report.pdf", pdf_bytes, "application/pdf")
 
-    fb.update_report(req.reportId, {"priority": priority_payload, "reportPdfUrl": pdf_url})
+    await asyncio.to_thread(fb.update_report, req.reportId, {"priority": priority_payload, "reportPdfUrl": pdf_url})
     return PrioritizeResponse(
         reportId=req.reportId,
         priorityScore=f["P"],
@@ -246,16 +383,16 @@ async def analyze_uploaded_image(
     user_id: str = Form("citizen-1"),
     pipe: RoadDamageCVPipeline = Depends(get_pipeline),
 ) -> dict[str, Any]:
-    """Direct multipart upload endpoint for live local CV + Depth + SAM + PDF demo."""
-    import uuid
-
-    raw_bytes = await file.read()
-    if not raw_bytes or len(raw_bytes) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid or oversized image.")
+    """Direct multipart upload running 4-stage CV pipeline + LangGraph prioritization + PDF persistence."""
+    rt = _validate_geo_and_road(road_type, latitude, longitude)
+    raw_bytes = await _read_upload_capped(file, MAX_IMAGE_UPLOAD_BYTES, "Image")
 
     report_id = f"ISB-{uuid.uuid4().hex[:6].upper()}"
     async with gpu_semaphore:
-        result = await asyncio.to_thread(pipe.analyze, raw_bytes)
+        try:
+            result = await asyncio.to_thread(pipe.analyze, raw_bytes)
+        except (UnidentifiedImageError, ValueError) as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid image file: {exc}") from exc
 
     dets_json = [d.to_dict() for d in result.detections]
     sev_dict = {
@@ -264,60 +401,43 @@ async def analyze_uploaded_image(
         "confidence": result.severity.confidence,
         "needsManualReview": result.severity.needs_manual_review,
     }
-    formula = compute_priority_formula(
-        severity_score=result.severity.score,
-        road_type=road_type,
-        nearby_count=0,
-        days_unresolved=0.0,
-        sensitive_poi_l=0,
-    )
-    report_dict = {
-        "id": report_id,
-        "location": {"latitude": latitude, "longitude": longitude},
-        "geohash": encode_geohash(latitude, longitude, 7),
-        "roadType": road_type,
-        "status": "Analyzed",
-        "detections": dets_json,
-        "areaPercent": result.area_percent,
-        "depthScore": result.depth_score,
-        "severity": sev_dict,
-    }
-    reasoning, action = deterministic_narrative({"report": report_dict, "formula": formula, "nearby_reports": []})
-    report_dict["priority"] = {
-        "score": formula["P"],
-        "reasoning": reasoning,
-        "suggestedAction": action,
-        "nearbyCount": 0,
-    }
-    pdf_bytes = generate_repair_report_pdf(
-        report_dict,
-        original_img_bytes=raw_bytes,
-        annotated_img_bytes=result.annotated_jpeg,
-        depth_img_bytes=result.depth_jpeg,
-    )
-    _pdf_cache[report_id] = pdf_bytes
-    _live_store.save_artifacts(
-        report_id,
-        original=raw_bytes,
-        annotated=result.annotated_jpeg,
-        depth=result.depth_jpeg,
-        pdf=pdf_bytes,
-    )
     created_iso = datetime.now(timezone.utc).isoformat()
-    live_record = {
+    report_dict: dict[str, Any] = {
         "id": report_id,
         "userId": user_id,
         "latitude": latitude,
         "longitude": longitude,
-        "geohash": report_dict["geohash"],
-        "roadType": road_type,
+        "location": {"latitude": latitude, "longitude": longitude},
+        "geohash": encode_geohash(latitude, longitude, 7),
+        "roadType": rt,
         "status": "Analyzed",
         "createdAt": created_iso,
         "detections": dets_json,
         "areaPercent": result.area_percent,
         "depthScore": result.depth_score,
         "severity": sev_dict,
-        "priority": report_dict["priority"],
+    }
+    existing = await asyncio.to_thread(_live_store.list_reports)
+    report_dict["priority"] = await asyncio.to_thread(_run_live_prioritization, report_dict, existing)
+
+    pdf_bytes = await asyncio.to_thread(
+        generate_repair_report_pdf,
+        report_dict,
+        original_img_bytes=raw_bytes,
+        annotated_img_bytes=result.annotated_jpeg,
+        depth_img_bytes=result.depth_jpeg,
+    )
+    _cache_pdf(report_id, pdf_bytes)
+    await asyncio.to_thread(
+        _live_store.save_artifacts,
+        report_id,
+        original=raw_bytes,
+        annotated=result.annotated_jpeg,
+        depth=result.depth_jpeg,
+        pdf=pdf_bytes,
+    )
+    live_record = {
+        **report_dict,
         "imageUrl": f"/artifacts/{report_id}/original",
         "annotatedImageUrl": f"/artifacts/{report_id}/annotated",
         "depthImageUrl": f"/artifacts/{report_id}/depth",
@@ -325,7 +445,7 @@ async def analyze_uploaded_image(
         "adminRemarks": "",
         "isFlaggedFake": False,
     }
-    _live_store.upsert_report(live_record)
+    await asyncio.to_thread(_live_store.upsert_report, live_record)
     await _broadcast_live("reports")
     return {
         "reportId": report_id,
@@ -351,16 +471,19 @@ async def analyze_uploaded_video(
     user_id: str = Form("citizen-1"),
     pipe: RoadDamageCVPipeline = Depends(get_pipeline),
 ) -> dict[str, Any]:
-    """Per-frame video road damage detection + Depth Anything V2 + peak-frame SAM & PDF."""
-    import uuid
-
-    raw_bytes = await file.read()
-    if not raw_bytes or len(raw_bytes) > 50 * 1024 * 1024:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid or oversized video (max 50 MB).")
+    """Per-frame video road damage detection + Depth Anything V2 + peak-frame SAM + LangGraph + PDF."""
+    rt = _validate_geo_and_road(road_type, latitude, longitude)
+    raw_bytes = await _read_upload_capped(file, MAX_VIDEO_UPLOAD_BYTES, "Video")
 
     report_id = f"VID-{uuid.uuid4().hex[:6].upper()}"
     async with gpu_semaphore:
-        v_res = await asyncio.to_thread(pipe.analyze_video, raw_bytes)
+        try:
+            v_res = await asyncio.to_thread(pipe.analyze_video, raw_bytes, 45, transcode_h264=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    # Transcode CPU-bound H.264 OUTSIDE gpu_semaphore so other CV requests are not blocked.
+    h264_mp4 = await asyncio.to_thread(transcode_to_h264_bytes, v_res.annotated_video_mp4)
 
     result = v_res.peak_result
     dets_json = [d.to_dict() for d in result.detections]
@@ -370,65 +493,49 @@ async def analyze_uploaded_video(
         "confidence": result.severity.confidence,
         "needsManualReview": result.severity.needs_manual_review,
     }
-    formula = compute_priority_formula(
-        severity_score=result.severity.score,
-        road_type=road_type,
-        nearby_count=0,
-        days_unresolved=0.0,
-        sensitive_poi_l=0,
-    )
-    report_dict = {
-        "id": report_id,
-        "location": {"latitude": latitude, "longitude": longitude},
-        "geohash": encode_geohash(latitude, longitude, 7),
-        "roadType": road_type,
-        "status": "Analyzed",
-        "detections": dets_json,
-        "areaPercent": result.area_percent,
-        "depthScore": result.depth_score,
-        "severity": sev_dict,
-    }
-    reasoning, action = deterministic_narrative({"report": report_dict, "formula": formula, "nearby_reports": []})
-    reasoning = (
-        f"[Video: {v_res.frames_analyzed} frames @ {v_res.avg_fps:.1f} FPS, "
-        f"{v_res.total_detections} total detections, peak frame #{v_res.peak_frame_idx}] {reasoning}"
-    )
-    report_dict["priority"] = {
-        "score": formula["P"],
-        "reasoning": reasoning,
-        "suggestedAction": action,
-        "nearbyCount": 0,
-    }
-    pdf_bytes = generate_repair_report_pdf(
-        report_dict,
-        original_img_bytes=v_res.peak_frame_jpeg,
-        annotated_img_bytes=result.annotated_jpeg,
-        depth_img_bytes=result.depth_jpeg,
-    )
-    _pdf_cache[report_id] = pdf_bytes
-    _live_store.save_artifacts(
-        report_id,
-        original=v_res.peak_frame_jpeg,
-        annotated=result.annotated_jpeg,
-        depth=result.depth_jpeg,
-        pdf=pdf_bytes,
-        video=v_res.annotated_video_mp4,
-    )
     created_iso = datetime.now(timezone.utc).isoformat()
-    live_record = {
+    report_dict: dict[str, Any] = {
         "id": report_id,
         "userId": user_id,
         "latitude": latitude,
         "longitude": longitude,
-        "geohash": report_dict["geohash"],
-        "roadType": road_type,
+        "location": {"latitude": latitude, "longitude": longitude},
+        "geohash": encode_geohash(latitude, longitude, 7),
+        "roadType": rt,
         "status": "Analyzed",
         "createdAt": created_iso,
         "detections": dets_json,
         "areaPercent": result.area_percent,
         "depthScore": result.depth_score,
         "severity": sev_dict,
-        "priority": report_dict["priority"],
+    }
+    existing = await asyncio.to_thread(_live_store.list_reports)
+    priority = await asyncio.to_thread(_run_live_prioritization, report_dict, existing)
+    priority["reasoning"] = (
+        f"[Video: {v_res.frames_analyzed} frames @ {v_res.avg_fps:.1f} FPS, "
+        f"{v_res.total_detections} total detections, peak frame #{v_res.peak_frame_idx}] {priority['reasoning']}"
+    )
+    report_dict["priority"] = priority
+
+    pdf_bytes = await asyncio.to_thread(
+        generate_repair_report_pdf,
+        report_dict,
+        original_img_bytes=v_res.peak_frame_jpeg,
+        annotated_img_bytes=result.annotated_jpeg,
+        depth_img_bytes=result.depth_jpeg,
+    )
+    _cache_pdf(report_id, pdf_bytes)
+    await asyncio.to_thread(
+        _live_store.save_artifacts,
+        report_id,
+        original=v_res.peak_frame_jpeg,
+        annotated=result.annotated_jpeg,
+        depth=result.depth_jpeg,
+        pdf=pdf_bytes,
+        video=h264_mp4,
+    )
+    live_record = {
+        **report_dict,
         "imageUrl": f"/artifacts/{report_id}/original",
         "annotatedImageUrl": f"/artifacts/{report_id}/annotated",
         "depthImageUrl": f"/artifacts/{report_id}/depth",
@@ -437,7 +544,7 @@ async def analyze_uploaded_video(
         "adminRemarks": "",
         "isFlaggedFake": False,
     }
-    _live_store.upsert_report(live_record)
+    await asyncio.to_thread(_live_store.upsert_report, live_record)
     await _broadcast_live("reports")
     return {
         "reportId": report_id,
@@ -445,7 +552,7 @@ async def analyze_uploaded_video(
         "areaPercent": result.area_percent,
         "depthScore": result.depth_score,
         "severity": sev_dict,
-        "priority": report_dict["priority"],
+        "priority": priority,
         "imageUrl": f"/artifacts/{report_id}/original",
         "annotatedImageUrl": f"/artifacts/{report_id}/annotated",
         "depthImageUrl": f"/artifacts/{report_id}/depth",
@@ -462,14 +569,74 @@ async def analyze_uploaded_video(
     }
 
 
+# --- Server-Side Live Auth (PBKDF2 + Session Tokens; no plaintext passwords sent to clients) ---
+@app.post("/live/auth/register")
+async def live_register(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    name = str(payload.get("name", "")).strip()
+    email = str(payload.get("email", "")).strip().lower()
+    password = str(payload.get("password", ""))
+    if len(name) < 2 or "@" not in email or len(password) < 8:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid name, email, or password (min 8 chars).")
+    if await asyncio.to_thread(_live_store.get_account_by_email_raw, email):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
+    cnic_b64 = payload.get("cnicBase64")
+    if not cnic_b64 or not isinstance(cnic_b64, str) or len(cnic_b64) > 8_000_000:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="CNIC image required (max ~5 MB).")
+    uid = f"citizen-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+    account_rec = {
+        "uid": uid,
+        "name": name,
+        "email": email,
+        "role": "citizen",
+        "password": password,
+        "dateOfBirth": payload.get("dateOfBirth"),
+        "cnicBase64": cnic_b64,
+        "avatarBase64": None,
+        "verificationStatus": "pending",
+        "isBanned": False,
+        "strikes": [],
+    }
+    user_clean = await asyncio.to_thread(_live_store.upsert_account, account_rec, hash_plaintext=True)
+    token = await asyncio.to_thread(_live_store.create_session, uid, "citizen")
+    await _broadcast_live("accounts")
+    return {"token": token, "user": user_clean}
+
+
+@app.post("/live/auth/login")
+async def live_login(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    email = str(payload.get("email", "")).strip().lower()
+    password = str(payload.get("password", ""))
+    raw = await asyncio.to_thread(_live_store.get_account_by_email_raw, email)
+    if not raw:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No account found for this email.")
+    stored_hash = str(raw.get("passwordHash") or raw.get("password") or "")
+    if not verify_password(password, stored_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password.")
+    if raw.get("isBanned"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account has been suspended due to repeated fake reports.")
+    token = await asyncio.to_thread(_live_store.create_session, str(raw["uid"]), str(raw.get("role", "citizen")))
+    return {"token": token, "user": sanitize_account(raw, include_cnic=False)}
+
+
+@app.post("/live/auth/logout")
+async def live_logout(x_session_token: str | None = Header(default=None)) -> dict[str, bool]:
+    if x_session_token:
+        await asyncio.to_thread(_live_store.delete_session, x_session_token)
+    return {"ok": True}
+
+
 @app.get("/live/reports")
 async def list_live_reports() -> dict[str, Any]:
-    return {"reports": _live_store.list_reports()}
+    return {"reports": await asyncio.to_thread(_live_store.list_reports)}
 
 
 @app.patch("/live/reports/{report_id}")
-async def update_live_report(report_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    rec = _live_store.patch_report(report_id, payload)
+async def update_live_report(
+    report_id: str,
+    payload: dict[str, Any] = Body(...),
+    _admin: dict[str, str] = Depends(_require_admin_session),
+) -> dict[str, Any]:
+    rec = await asyncio.to_thread(_live_store.patch_report, report_id, payload)
     if not rec:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
     await _broadcast_live("reports")
@@ -478,111 +645,106 @@ async def update_live_report(report_id: str, payload: dict[str, Any] = Body(...)
 
 @app.get("/live/accounts")
 async def list_live_accounts() -> dict[str, Any]:
-    return {"accounts": _live_store.list_accounts()}
+    return {"accounts": await asyncio.to_thread(_live_store.list_accounts, include_cnic=False)}
 
 
-@app.post("/live/accounts")
-async def upsert_live_account(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    uid = str(payload.get("uid", "")).strip()
-    if not uid:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="uid required.")
-    _live_store.upsert_account(payload)
-    await _broadcast_live("accounts")
-    return payload
+@app.get("/live/accounts/{uid}/cnic")
+async def get_account_cnic(uid: str, session: dict[str, str] = Depends(_require_session)) -> dict[str, Any]:
+    if session.get("role") != "admin" and session.get("uid") != uid:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    raw = await asyncio.to_thread(_live_store.get_account_raw, uid)
+    if not raw or not raw.get("cnicBase64"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="CNIC image not found.")
+    return {"uid": uid, "cnicBase64": raw["cnicBase64"]}
 
 
 @app.patch("/live/accounts/{uid}")
-async def patch_live_account(uid: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    rec = _live_store.patch_account(uid, payload)
+async def patch_live_account(
+    uid: str,
+    payload: dict[str, Any] = Body(...),
+    session: dict[str, str] = Depends(_require_session),
+) -> dict[str, Any]:
+    is_admin = session.get("role") == "admin"
+    is_owner = session.get("uid") == uid
+    if not (is_admin or is_owner):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    allowed_keys = {"name", "email", "avatarBase64"}
+    if is_admin:
+        allowed_keys |= {"verificationStatus", "strikes", "isBanned"}
+    filtered = {k: v for k, v in payload.items() if k in allowed_keys}
+    if "avatarBase64" in filtered and isinstance(filtered["avatarBase64"], str):
+        if len(filtered["avatarBase64"]) > 4_000_000:
+            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Avatar image too large.")
+        try:
+            base64.b64decode(filtered["avatarBase64"], validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid avatarBase64.") from exc
+    rec = await asyncio.to_thread(_live_store.patch_account, uid, filtered)
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
     await _broadcast_live("accounts")
     return rec
 
 
 @app.get("/live/notifications")
 async def list_live_notifications() -> dict[str, Any]:
-    return {"notifications": _live_store.list_notifications()}
+    return {"notifications": await asyncio.to_thread(_live_store.list_notifications)}
 
 
 @app.post("/live/notifications")
 async def create_live_notification(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     nid = str(payload.get("id", "")).strip()
     if nid:
-        _live_store.create_notification(payload)
+        await asyncio.to_thread(_live_store.create_notification, payload)
         await _broadcast_live("notifications")
     return payload
 
 
 @app.patch("/live/notifications/{nid}")
 async def patch_live_notification(nid: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-    rec = _live_store.patch_notification(nid, payload)
+    rec = await asyncio.to_thread(_live_store.patch_notification, nid, payload)
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found.")
     await _broadcast_live("notifications")
     return rec
 
 
 @app.delete("/live/notifications/{nid}")
 async def delete_live_notification(nid: str) -> dict[str, Any]:
-    _live_store.delete_notification(nid)
+    await asyncio.to_thread(_live_store.delete_notification, nid)
     await _broadcast_live("notifications")
     return {"deleted": nid}
 
 
 @app.post("/live/notifications/user/{user_id}/read-all")
 async def read_all_live_notifications(user_id: str) -> dict[str, Any]:
-    _live_store.mark_all_read(user_id)
+    await asyncio.to_thread(_live_store.mark_all_read, user_id)
     await _broadcast_live("notifications")
     return {"ok": True}
 
 
 @app.delete("/live/notifications/user/{user_id}")
 async def clear_user_live_notifications(user_id: str) -> dict[str, Any]:
-    _live_store.clear_user_notifications(user_id)
+    await asyncio.to_thread(_live_store.clear_user_notifications, user_id)
     await _broadcast_live("notifications")
     return {"cleared": user_id}
 
 
 @app.get("/artifacts/{report_id}/{kind}")
-async def get_artifact(
-    report_id: str,
-    kind: str,
-    road_type: str = "main road",
-    severity: str = "High",
-    priority_score: float = 85.4,
-    area_pct: float = 14.2,
-    depth_score: float = 0.86,
-    lat: float = 33.6844,
-    lon: float = 73.0479,
-) -> Response:
+async def get_artifact(report_id: str, kind: str) -> Response:
     if kind == "video":
-        vpath = _live_store.artifact_path(report_id, "video")
+        vpath = await asyncio.to_thread(_live_store.artifact_path, report_id, "video")
         if vpath is not None:
-            return FileResponse(vpath, media_type="video/mp4", filename=f"{report_id}_analyzed.mp4")
-    blob = _live_store.load_artifact(report_id, kind)
+            return FileResponse(vpath, media_type="video/mp4", filename=f"{vpath.parent.name}_analyzed.mp4")
+    blob = await asyncio.to_thread(_live_store.load_artifact, report_id, kind)
     if blob is not None:
-        media = (
-            "application/pdf"
-            if kind == "pdf"
-            else ("video/mp4" if kind == "video" else "image/jpeg")
-        )
+        media = "application/pdf" if kind == "pdf" else ("video/mp4" if kind == "video" else "image/jpeg")
         return Response(content=blob, media_type=media)
     if kind == "pdf":
-        fallback_rep = {
-            "id": report_id,
-            "location": {"latitude": lat, "longitude": lon},
-            "roadType": road_type,
-            "status": "Analyzed",
-            "detections": [{"class": "D40", "bbox": [40, 60, 220, 200], "confidence": 0.91}],
-            "areaPercent": area_pct,
-            "depthScore": depth_score,
-            "severity": {"label": severity, "score": 0.85, "confidence": 0.91},
-            "priority": {
-                "score": priority_score,
-                "reasoning": f"Priority score is {priority_score:.2f}/100 based on {severity} severity on a {road_type}.",
-                "suggestedAction": "Dispatch municipal maintenance crew for field verification and repair.",
-                "nearbyCount": 1,
-            },
-        }
-        pdf_bytes = generate_repair_report_pdf(fallback_rep)
-        return Response(content=pdf_bytes, media_type="application/pdf")
+        stored = await asyncio.to_thread(_live_store.get_report, report_id)
+        if stored:
+            pdf_bytes = await asyncio.to_thread(generate_repair_report_pdf, stored)
+            return Response(content=pdf_bytes, media_type="application/pdf")
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found.")
 
 
@@ -592,11 +754,15 @@ async def get_report_pdf(
     user: AuthUser = Depends(get_current_user),
     fb: FirebaseService = Depends(get_firebase),
 ) -> Response:
-    if report_id in _pdf_cache:
-        return Response(content=_pdf_cache[report_id], media_type="application/pdf")
-    report = fb.get_report(report_id)
+    # Always fetch report & authorize BEFORE serving cached PDF (prevents IDOR).
+    report = await asyncio.to_thread(fb.get_report, report_id)
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
     _authorize_report_access(report, user)
-    pdf_bytes = generate_repair_report_pdf(report)
+    cached = _pdf_cache.get(report_id)
+    if cached is not None:
+        _pdf_cache.move_to_end(report_id)
+        return Response(content=cached, media_type="application/pdf")
+    pdf_bytes = await asyncio.to_thread(generate_repair_report_pdf, report)
+    _cache_pdf(report_id, pdf_bytes)
     return Response(content=pdf_bytes, media_type="application/pdf")

@@ -19,3 +19,25 @@ Running record of all fixes, CV optimizations, UI branches, and reading list add
   - **Bug:** Relative `env_file=".env"` failed when launched outside repo root; default bind was `0.0.0.0`; wildcard CORS had no config; `detector_conf_threshold` and admin defaults weren't configurable.
   - **Fix:** Resolved `.env` against `Path(__file__).resolve().parents[2]`, defaulted `backend_host="127.0.0.1"`, added `cors_origins`, `detector_conf_threshold`, and server-side admin env settings.
 - **Evidence:** `PYTHONPATH=. uv run pytest backend/tests/test_cv_pipeline.py -v` (9 passed including BGR parity, signed bump rejection, full-frame mask, mask resize, and portrait letterbox tests).
+
+### Commit 1.2 & 1.3 — Backend Security, Auth, SQLite, ReportLab, Firebase Rules & LangGraph Agent
+- **`backend/app/auth.py` (CRITICAL)**
+  - **Bug:** Cold-start `get_current_user` called `fb_auth.verify_id_token` before `FirebaseService.__init__` initialized `firebase_admin`, causing permanent HTTP 401 on fresh servers; sync call blocked the event loop.
+  - **Fix:** Added thread-safe `ensure_firebase_initialized`, ran verification in `asyncio.to_thread`, and logged failures cleanly.
+- **`backend/app/main.py` (CRITICAL)**
+  - **Bug:** `GET /report/{id}` returned `_pdf_cache` before `_authorize_report_access` (IDOR); `/live/accounts` and `/ws/live` exposed plaintext passwords and CNIC photos with zero auth; wildcard CORS; unbounded upload RAM buffering; `ffmpeg` held `gpu_semaphore`; `/artifacts/{id}/pdf` forged PDFs from query params; `/analyze-upload` & `/analyze-video` bypassed LangGraph/Overpass/Groq.
+  - **Fix:** Authorized before cache lookup + LRU cap (50 entries); added `POST /live/auth/{register,login,logout}` with salted PBKDF2 hashing + session tokens; gated admin/owner writes and CNIC endpoint behind `X-Session-Token`; stripped secrets from WS/account lists; added streaming 15 MB/50 MB upload caps (HTTP 413); validated lat/lon/road_type; moved `ffmpeg` outside `gpu_semaphore`; wired LangGraph agent into both live upload routes; replaced wildcard CORS with configurable origins; removed forged query-param PDF fallback; wrapped blocking I/O in `asyncio.to_thread` + concurrent WS broadcasts with 3s timeout.
+- **`backend/app/live_store.py` (HIGH)**
+  - **Bug:** `sqlite3.Connection` handles were never closed on exit; missing notifications index; `Path("..").name` path-traversal edge case; non-atomic artifact writes.
+  - **Fix:** Closed every connection in `contextlib.closing` with `busy_timeout=15000`, added `idx_notifications_user`, added strict ID regex + `.resolve().is_relative_to(...)`, atomic `.tmp` + `os.replace`, salted PBKDF2 hashing, and `sessions` table.
+- **`backend/app/firebase_client.py` & `firebase/{firestore,storage}.rules` (HIGH)**
+  - **Bug:** `blob.make_public()` contradicted `storage.rules`; `imageUrl` lacked SSRF protection; Firestore allowed citizens to mutate arbitrary profile/report fields; Storage allowed overwriting backend artifacts.
+  - **Fix:** Replaced `make_public()` with 24h signed URLs; added `validate_safe_image_url` (HTTPS-only, blocks private/loopback/link-local/reserved IPs, 15 MB streaming cap); locked down Firestore `affectedKeys()` / `keys().hasOnly(...)` and Storage allowed filenames.
+- **`backend/app/pdf_generator.py` (MEDIUM-HIGH)**
+  - **Bug:** Unescaped dynamic strings caused ReportLab XML injection / HTTP 500 crashes.
+  - **Fix:** Escaped all dynamic values with `xml.sax.saxutils.escape`.
+- **`backend/app/agent/tools.py` & `backend/app/agent/graph.py` (HIGH)**
+  - **Bug:** `NaN` severity promoted to `1.0` in `compute_priority_formula`; `extract_lat_lon` ignored top-level `LiveStore` lat/lon; `geohash_neighbors` ignored precision/`cos(lat)`; Overpass cache was unbounded and ignored `settings`; `validate_llm_numbers` ignored `area_pct` and false-matched `"D40"` for `P=40`; `ChatGroq` lacked timeout/retries and fragile case-sensitive parser.
+  - **Fix:** Guarded `NaN`/`Inf` with `math.isfinite`, supported nested + top-level lat/lon, scaled/clamped `geohash_neighbors`, added TTL+size-bounded Overpass cache with `User-Agent` and `relation` queries, hardened `validate_llm_numbers` with word boundaries & area check, added `timeout=15.0, max_retries=1` + markdown-tolerant `parse_llm_response` + `llm_failed` logging.
+- **Evidence:** `PYTHONPATH=. uv run pytest backend/tests/ -v` (20 passed covering IDOR, SSRF, PDF XML escaping, `NaN` formula, `"D40"` validator regression, PBKDF2 hashing, sessions, and path traversal).
+

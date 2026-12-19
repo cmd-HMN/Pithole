@@ -1,33 +1,89 @@
-"""SQLite + filesystem persistence for live reports, accounts, notifications, and artifacts."""
+"""SQLite + filesystem persistence for live reports, accounts, sessions, notifications, and artifacts."""
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import hmac
 import json
+import os
+import re
+import secrets
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_PBKDF2_ITERATIONS = 120_000
+
+
+def hash_password(password: str, salt: bytes | None = None) -> str:
+    """Hash password with per-user salted PBKDF2-HMAC-SHA256."""
+    use_salt = salt if salt is not None else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), use_salt, _PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${use_salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Constant-time password check supporting legacy plaintext migration only when unhashed."""
+    if not stored_hash:
+        return False
+    if stored_hash.startswith("pbkdf2_sha256$"):
+        parts = stored_hash.split("$")
+        if len(parts) != 4:
+            return False
+        iters = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected = bytes.fromhex(parts[3])
+        candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
+        return hmac.compare_digest(candidate, expected)
+    return hmac.compare_digest(password, stored_hash)
+
+
+def sanitize_account(rec: dict[str, Any], *, include_cnic: bool = False) -> dict[str, Any]:
+    """Strip password hashes / plaintext passwords (and optionally CNIC images) before returning/broadcasting."""
+    clean = {k: v for k, v in rec.items() if k not in ("password", "passwordHash")}
+    clean["hasCnic"] = bool(rec.get("cnicBase64"))
+    if not include_cnic:
+        clean.pop("cnicBase64", None)
+    return clean
+
+
+def _validate_safe_id(raw_id: str, label: str = "id") -> str:
+    val = str(raw_id).strip()
+    if not _SAFE_ID_RE.fullmatch(val):
+        raise ValueError(f"Invalid {label}: {val!r}")
+    return val
 
 
 class LiveStore:
     """Thread-safe local SQLite + artifact persistence under data/live_store/."""
 
     def __init__(self, root_dir: Path) -> None:
-        self.root_dir = root_dir
-        self.artifacts_dir = root_dir / "artifacts"
+        self.root_dir = root_dir.resolve()
+        self.artifacts_dir = (self.root_dir / "artifacts").resolve()
         self.root_dir.mkdir(parents=True, exist_ok=True)
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        self.db_path = root_dir / "state.db"
-        self._lock = threading.Lock()
+        self.db_path = self.root_dir / "state.db"
+        self._lock = threading.RLock()
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        return conn
+    @contextlib.contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Open SQLite connection, commit/rollback on exit, and ALWAYS close the handle."""
+        conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
+        try:
+            conn.execute("PRAGMA busy_timeout=15000;")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS reports (
@@ -46,12 +102,81 @@ class LiveStore:
                     seq INTEGER NOT NULL,
                     data_json TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY,
+                    uid TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
+
+    def ensure_default_admin(self, email: str, password: str) -> dict[str, Any]:
+        """Seed default admin account server-side with salted PBKDF2 password hash."""
+        normalized = email.strip().lower()
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT seq, data_json FROM accounts WHERE uid = ?", ("admin-default",)).fetchone()
+            if row:
+                rec = json.loads(row[1])
+                if not str(rec.get("passwordHash", "")).startswith("pbkdf2_sha256$"):
+                    rec["passwordHash"] = hash_password(password)
+                    rec.pop("password", None)
+                    conn.execute("UPDATE accounts SET data_json = ? WHERE uid = ?", (json.dumps(rec), "admin-default"))
+                return sanitize_account(rec)
+            admin_rec = {
+                "uid": "admin-default",
+                "name": "Municipal Admin",
+                "email": normalized,
+                "role": "admin",
+                "passwordHash": hash_password(password),
+                "dateOfBirth": None,
+                "cnicBase64": None,
+                "avatarBase64": None,
+                "verificationStatus": "approved",
+                "isBanned": False,
+                "strikes": [],
+            }
+            seq = self._next_seq(conn, "accounts")
+            conn.execute(
+                "INSERT INTO accounts (uid, seq, data_json) VALUES (?, ?, ?)",
+                ("admin-default", seq, json.dumps(admin_rec)),
+            )
+            return sanitize_account(admin_rec)
 
     def _next_seq(self, conn: sqlite3.Connection, table: str) -> int:
         row = conn.execute(f"SELECT COALESCE(MAX(seq), 0) + 1 FROM {table}").fetchone()
         return int(row[0]) if row else 1
+
+    # --- Sessions ---
+    def create_session(self, uid: str, role: str) -> str:
+        token = secrets.token_urlsafe(32)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO sessions (token, uid, role, created_at) VALUES (?, ?, ?, ?)",
+                (token, uid, role, now_iso),
+            )
+        return token
+
+    def get_session(self, token: str) -> dict[str, str] | None:
+        if not token:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT uid, role FROM sessions WHERE token = ?", (token,)).fetchone()
+        if not row:
+            return None
+        return {"uid": str(row[0]), "role": str(row[1])}
+
+    def delete_session(self, token: str) -> None:
+        if not token:
+            return
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+
+    def delete_sessions_for_user(self, uid: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE uid = ?", (uid,))
 
     # --- Reports ---
     def list_reports(self) -> list[dict[str, Any]]:
@@ -59,8 +184,13 @@ class LiveStore:
             rows = conn.execute("SELECT data_json FROM reports ORDER BY seq DESC").fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def get_report(self, report_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT data_json FROM reports WHERE id = ?", (report_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
     def upsert_report(self, record: dict[str, Any]) -> dict[str, Any]:
-        rid = str(record["id"])
+        rid = _validate_safe_id(str(record["id"]), "report_id")
         with self._lock, self._connect() as conn:
             existing = conn.execute("SELECT seq FROM reports WHERE id = ?", (rid,)).fetchone()
             seq = int(existing[0]) if existing else self._next_seq(conn, "reports")
@@ -75,54 +205,80 @@ class LiveStore:
             row = conn.execute("SELECT seq, data_json FROM reports WHERE id = ?", (report_id,)).fetchone()
             if not row:
                 return None
-            seq, raw = int(row[0]), row[1]
-            rec = json.loads(raw)
+            rec = json.loads(row[1])
             for key in ("status", "adminRemarks", "isFlaggedFake"):
                 if key in updates:
                     rec[key] = updates[key]
-            conn.execute(
-                "UPDATE reports SET data_json = ? WHERE id = ?",
-                (json.dumps(rec), report_id),
-            )
+            conn.execute("UPDATE reports SET data_json = ? WHERE id = ?", (json.dumps(rec), report_id))
             return rec
 
     # --- Accounts ---
-    def list_accounts(self) -> list[dict[str, Any]]:
+    def list_accounts(self, *, include_cnic: bool = False) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT data_json FROM accounts ORDER BY seq DESC").fetchall()
-        return [json.loads(r[0]) for r in rows]
+        return [sanitize_account(json.loads(r[0]), include_cnic=include_cnic) for r in rows]
 
-    def upsert_account(self, record: dict[str, Any]) -> dict[str, Any]:
-        uid = str(record["uid"])
+    def get_account_raw(self, uid: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            existing = conn.execute("SELECT seq FROM accounts WHERE uid = ?", (uid,)).fetchone()
-            seq = int(existing[0]) if existing else self._next_seq(conn, "accounts")
+            row = conn.execute("SELECT data_json FROM accounts WHERE uid = ?", (uid,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def get_account_by_email_raw(self, email: str) -> dict[str, Any] | None:
+        normalized = email.strip().lower()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT data_json FROM accounts").fetchall()
+        for (raw,) in rows:
+            rec = json.loads(raw)
+            if str(rec.get("email", "")).strip().lower() == normalized:
+                return rec
+        return None
+
+    def upsert_account(self, record: dict[str, Any], *, hash_plaintext: bool = True) -> dict[str, Any]:
+        uid = _validate_safe_id(str(record["uid"]), "uid")
+        stored = dict(record)
+        if hash_plaintext and "password" in stored:
+            raw_pw = str(stored.pop("password") or "")
+            if raw_pw:
+                stored["passwordHash"] = hash_password(raw_pw)
+        with self._lock, self._connect() as conn:
+            existing = conn.execute("SELECT seq, data_json FROM accounts WHERE uid = ?", (uid,)).fetchone()
+            if existing:
+                old = json.loads(existing[1])
+                if "passwordHash" not in stored and "passwordHash" in old:
+                    stored["passwordHash"] = old["passwordHash"]
+                seq = int(existing[0])
+            else:
+                seq = self._next_seq(conn, "accounts")
             conn.execute(
                 "INSERT OR REPLACE INTO accounts (uid, seq, data_json) VALUES (?, ?, ?)",
-                (uid, seq, json.dumps(record)),
+                (uid, seq, json.dumps(stored)),
             )
-        return record
+        return sanitize_account(stored)
 
-    def patch_account(self, uid: str, updates: dict[str, Any]) -> dict[str, Any]:
+    def patch_account(self, uid: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT seq, data_json FROM accounts WHERE uid = ?", (uid,)).fetchone()
-            if row:
-                seq, rec = int(row[0]), json.loads(row[1])
-            else:
-                seq, rec = self._next_seq(conn, "accounts"), {"uid": uid}
+            if not row:
+                return None
+            rec = json.loads(row[1])
             for key in ("name", "email", "avatarBase64", "verificationStatus", "strikes", "isBanned"):
                 if key in updates:
                     rec[key] = updates[key]
-            conn.execute(
-                "INSERT OR REPLACE INTO accounts (uid, seq, data_json) VALUES (?, ?, ?)",
-                (uid, seq, json.dumps(rec)),
-            )
-            return rec
+            conn.execute("UPDATE accounts SET data_json = ? WHERE uid = ?", (json.dumps(rec), uid))
+        if updates.get("isBanned"):
+            self.delete_sessions_for_user(uid)
+        return sanitize_account(rec)
 
     # --- Notifications ---
-    def list_notifications(self) -> list[dict[str, Any]]:
+    def list_notifications(self, user_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT data_json FROM notifications ORDER BY seq DESC").fetchall()
+            if user_id is not None:
+                rows = conn.execute(
+                    "SELECT data_json FROM notifications WHERE user_id = ? ORDER BY seq DESC",
+                    (user_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT data_json FROM notifications ORDER BY seq DESC").fetchall()
         return [json.loads(r[0]) for r in rows]
 
     def create_notification(self, record: dict[str, Any]) -> dict[str, Any]:
@@ -131,8 +287,7 @@ class LiveStore:
         if not nid:
             return record
         with self._lock, self._connect() as conn:
-            existing = conn.execute("SELECT 1 FROM notifications WHERE id = ?", (nid,)).fetchone()
-            if existing:
+            if conn.execute("SELECT 1 FROM notifications WHERE id = ?", (nid,)).fetchone():
                 return record
             seq = self._next_seq(conn, "notifications")
             conn.execute(
@@ -141,11 +296,11 @@ class LiveStore:
             )
         return record
 
-    def patch_notification(self, nid: str, updates: dict[str, Any]) -> dict[str, Any]:
+    def patch_notification(self, nid: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT data_json FROM notifications WHERE id = ?", (nid,)).fetchone()
             if not row:
-                return {"id": nid}
+                return None
             rec = json.loads(row[0])
             for key in ("isRead", "requiresPopup"):
                 if key in updates:
@@ -170,7 +325,7 @@ class LiveStore:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM notifications WHERE user_id = ?", (user_id,))
 
-    # --- Binary artifacts (images & PDF) ---
+    # --- Binary artifacts (images, video & PDF) ---
     @staticmethod
     def _artifact_filename(kind: str) -> str | None:
         return {
@@ -180,6 +335,19 @@ class LiveStore:
             "pdf": "report.pdf",
             "video": "analyzed.mp4",
         }.get(kind)
+
+    @staticmethod
+    def _atomic_write(path: Path, content: bytes) -> None:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+
+    def _safe_report_dir(self, report_id: str) -> Path:
+        safe_id = _validate_safe_id(report_id, "report_id")
+        target = (self.artifacts_dir / safe_id).resolve()
+        if not target.is_relative_to(self.artifacts_dir):
+            raise ValueError(f"Path traversal blocked for report_id: {report_id!r}")
+        return target
 
     def save_artifacts(
         self,
@@ -191,22 +359,27 @@ class LiveStore:
         pdf: bytes,
         video: bytes | None = None,
     ) -> None:
-        safe_id = Path(report_id).name
-        target = self.artifacts_dir / safe_id
-        target.mkdir(parents=True, exist_ok=True)
-        (target / "original.jpg").write_bytes(original)
-        (target / "annotated.jpg").write_bytes(annotated)
-        (target / "depth.jpg").write_bytes(depth)
-        (target / "report.pdf").write_bytes(pdf)
-        if video:
-            (target / "analyzed.mp4").write_bytes(video)
+        with self._lock:
+            target = self._safe_report_dir(report_id)
+            target.mkdir(parents=True, exist_ok=True)
+            self._atomic_write(target / "original.jpg", original)
+            self._atomic_write(target / "annotated.jpg", annotated)
+            self._atomic_write(target / "depth.jpg", depth)
+            self._atomic_write(target / "report.pdf", pdf)
+            if video:
+                self._atomic_write(target / "analyzed.mp4", video)
 
     def artifact_path(self, report_id: str, kind: str) -> Path | None:
         fname = self._artifact_filename(kind)
         if not fname:
             return None
-        safe_id = Path(report_id).name
-        path = self.artifacts_dir / safe_id / fname
+        try:
+            target = self._safe_report_dir(report_id)
+        except ValueError:
+            return None
+        path = (target / fname).resolve()
+        if not path.is_relative_to(self.artifacts_dir):
+            return None
         return path if path.exists() else None
 
     def load_artifact(self, report_id: str, kind: str) -> bytes | None:
