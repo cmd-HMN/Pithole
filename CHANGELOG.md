@@ -80,3 +80,10 @@ Running record of all fixes, CV optimizations, UI branches, and reading list add
   - ONNX Runtime CPU FP32: `36.14 MB`, `292.24 ms` median (`p95=296.91 ms`).
   - ONNX Runtime CPU INT8 (dynamic `QUInt8`): `9.39 MB` (−49% vs PyTorch, −74% vs ONNX FP32), `417.80 ms` median (`p95=422.42 ms`).
 
+---
+
+## Branch `docs/reading-list` — Phase 4: Verified `READING_LIST.md`
+- **`READING_LIST.md`:** Merged 3 parallel research tracks covering all 9 required topic areas (Object Detection Foundations, YOLO Lineage, Transformer Detectors, Backbones & Transfer Learning, Training Techniques, Evaluation/SAM/Depth/RDD2022, Deployment & Serving, Flutter & Glass UI, and LangGraph/Groq/Geospatial/Firebase/Security).
+- **Contents:** **120 unique direct URLs** + **90 Viva Questions & Short Answers** (10 per topic), tagged `MUST-READ` / `SHOULD-READ` / `OPTIONAL`, grounded in real repo files.
+- **Verification:** Live HTTP `GET` + `<title>` verification passed on **119 / 120 URLs** (fixed 5 outdated/404/403 doc links; explicitly flagged `doi.org/10.1137/0330046` as HTTP 403 paywall/bot-check).
+
