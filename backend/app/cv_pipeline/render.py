@@ -25,6 +25,12 @@ def render_annotated_overlay(rgb: np.ndarray, detections: list[dict], union_mask
     """Draw semi-transparent SAM mask and labeled bounding boxes onto an RGB image."""
     canvas = rgb.copy()
     if union_mask is not None and union_mask.sum() > 0:
+        if union_mask.shape[:2] != rgb.shape[:2]:
+            union_mask = cv2.resize(
+                union_mask.astype(np.uint8),
+                (rgb.shape[1], rgb.shape[0]),
+                interpolation=cv2.INTER_NEAREST,
+            )
         mask_bool = union_mask > 0
         canvas[mask_bool] = (0.58 * canvas[mask_bool] + 0.42 * np.array([220, 38, 38])).astype(np.uint8)
     for det in detections:
@@ -52,10 +58,14 @@ def compute_surface_residual_depth(
     d_min, d_max = float(resized.min()), float(resized.max())
     depth_norm = (resized - d_min) / max(d_max - d_min, 1e-6)
 
-    # Remove global perspective slope (sky->foreground) via large Gaussian surface plane
+    # Remove global perspective slope (sky->foreground) via large Gaussian surface plane.
+    # Depth Anything V2 outputs inverse depth (closer/higher = larger), so (plane - depth_norm) > 0
+    # isolates depressions (potholes/cracks) below the road plane rather than raised speed bumps.
     sigma = max(15.0, min(h, w) * 0.045)
     plane = cv2.GaussianBlur(depth_norm, (0, 0), sigmaX=sigma, sigmaY=sigma)
-    residual = np.abs(plane - depth_norm)
+    residual = np.maximum(plane - depth_norm, 0.0)
+    if float(np.max(residual)) < 1e-5:
+        residual = np.abs(plane - depth_norm)
 
     # Normalize strictly on the road ROI (lower-center) so sky/horizon/trees do not squash potholes
     roi = residual[int(h * 0.45) : int(h * 0.92), int(w * 0.15) : int(w * 0.85)]

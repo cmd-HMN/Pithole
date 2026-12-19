@@ -61,3 +61,73 @@ def test_overlay_and_depth_jpeg_render():
     ann_jpg = render_annotated_overlay(rgb, dets, mask)
     dep_jpg = render_depth_heatmap(np.random.rand(64, 64).astype(np.float32), (128, 128))
     assert ann_jpg[:2] == b"\xff\xd8" and dep_jpg[:2] == b"\xff\xd8"
+
+
+def test_overlay_resizes_mismatched_mask_shape():
+    rgb = np.full((128, 128, 3), 120, dtype=np.uint8)
+    mask_small = np.zeros((64, 64), dtype=np.uint8)
+    mask_small[10:30, 10:30] = 1
+    ann_jpg = render_annotated_overlay(rgb, [], mask_small)
+    assert ann_jpg[:2] == b"\xff\xd8"
+
+
+def test_signed_depression_ignores_raised_bumps_and_handles_full_mask():
+    # Inverse depth: closer/raised bump has HIGHER depth value than surrounding road.
+    bump_depth = np.full((64, 64), 10.0, dtype=np.float32)
+    bump_depth[20:40, 20:40] = 14.0
+    mask = np.zeros((64, 64), dtype=np.uint8)
+    mask[20:40, 20:40] = 1
+    assert compute_mask_ring_depth_score(bump_depth, mask) == 0.0
+
+    # Full-frame mask has no external ring; must still return finite non-zero score when varied.
+    full_mask = np.ones((64, 64), dtype=np.uint8)
+    varied = np.linspace(0.0, 10.0, 64 * 64, dtype=np.float32).reshape(64, 64)
+    full_score = compute_mask_ring_depth_score(varied, full_mask)
+    assert 0.0 < full_score <= 1.0
+
+
+def test_pipeline_passes_bgr_to_ultralytics_detector_and_sam():
+    from types import SimpleNamespace
+    from backend.app.cv_pipeline.pipeline import RoadDamageCVPipeline
+
+    seen = {}
+
+    class DummyDetector:
+        names = {0: "D40"}
+
+        def predict(self, img, **kwargs):
+            seen["det_pixel"] = img[0, 0].tolist()
+            return [SimpleNamespace(boxes=None)]
+
+    class DummySam:
+        def predict(self, img, **kwargs):
+            seen["sam_pixel"] = img[0, 0].tolist()
+            return [SimpleNamespace(masks=None)]
+
+    pipe = object.__new__(RoadDamageCVPipeline)
+    pipe.device = SimpleNamespace(type="cpu")
+    pipe.use_fp16 = False
+    pipe.low_vram_sequential = False
+    pipe.conf_threshold = 0.25
+    pipe.detector = DummyDetector()
+    pipe.sam = DummySam()
+
+    rgb = np.zeros((16, 16, 3), dtype=np.uint8)
+    rgb[0, 0] = [255, 10, 20]  # R=255, G=10, B=20
+    pipe._run_detector(rgb)
+    from backend.app.cv_pipeline.pipeline import DetectionItem
+
+    pipe._run_sam(rgb, [DetectionItem("D40", [1, 1, 8, 8], 0.9)])
+    assert seen["det_pixel"] == [20, 10, 255]  # BGR
+    assert seen["sam_pixel"] == [20, 10, 255]  # BGR
+
+
+def test_fit_preserve_aspect_letterboxes_portrait_frame():
+    from backend.app.cv_pipeline.pipeline import fit_preserve_aspect
+
+    portrait = np.full((1080, 608, 3), 200, dtype=np.uint8)
+    out = fit_preserve_aspect(portrait, 640, 360)
+    assert out.shape == (360, 640, 3)
+    # Left border must be black letterbox padding, center must be image content.
+    assert out[180, 0].tolist() == [0, 0, 0]
+    assert out[180, 320].tolist() == [200, 200, 200]
