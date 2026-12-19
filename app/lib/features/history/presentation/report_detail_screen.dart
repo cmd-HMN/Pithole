@@ -74,6 +74,17 @@ class ReportDetailScreen extends ConsumerWidget {
           const SizedBox(height: 8),
           Text('Suggested Action: ${r.priority.suggestedAction}', style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 16),
+          if (r.annotatedVideoUrl != null && r.annotatedVideoUrl!.isNotEmpty) ...[
+            SoftButton(
+              label: 'Watch Analyzed Video (RGB + Depth)',
+              secondary: true,
+              icon: Icons.play_circle_outline_rounded,
+              onPressed: () {
+                launchUrl(Uri.parse(api.resolveUrl(r.annotatedVideoUrl)), mode: LaunchMode.externalApplication);
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
           SoftButton(
             label: 'Open Repair Report PDF',
             secondary: true,

@@ -157,7 +157,7 @@ def test_live_store_persists_across_restarts(tmp_path):
     store1.upsert_account({"uid": "c1", "name": "Ali", "email": "ali@example.com", "verificationStatus": "pending"})
     store1.upsert_report({"id": "ISB-1", "userId": "c1", "status": "Analyzed"})
     store1.create_notification({"id": "n1", "userId": "c1", "title": "Approved", "body": "Welcome"})
-    store1.save_artifacts("ISB-1", original=b"orig", annotated=b"ann", depth=b"dep", pdf=b"%PDF-1.4")
+    store1.save_artifacts("ISB-1", original=b"orig", annotated=b"ann", depth=b"dep", pdf=b"%PDF-1.4", video=b"ftypmp42")
 
     # Simulate fresh process restart opening the same directory
     store2 = LiveStore(tmp_path / "live_store")
@@ -166,3 +166,4 @@ def test_live_store_persists_across_restarts(tmp_path):
     assert len(store2.list_notifications()) == 1 and store2.list_notifications()[0]["id"] == "n1"
     assert store2.load_artifact("ISB-1", "depth") == b"dep"
     assert store2.load_artifact("ISB-1", "pdf") == b"%PDF-1.4"
+    assert store2.load_artifact("ISB-1", "video") == b"ftypmp42"

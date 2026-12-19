@@ -60,6 +60,29 @@ class ApiClient {
     return res.data ?? <String, dynamic>{};
   }
 
+  Future<Map<String, dynamic>> analyzeUploadedVideo({
+    required Uint8List bytes,
+    required String filename,
+    required String roadType,
+    required double latitude,
+    required double longitude,
+    String userId = 'citizen-1',
+  }) async {
+    final form = FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: filename),
+      'road_type': roadType,
+      'latitude': latitude.toString(),
+      'longitude': longitude.toString(),
+      'user_id': userId,
+    });
+    final res = await dio.post<Map<String, dynamic>>(
+      '/analyze-video',
+      data: form,
+      options: Options(receiveTimeout: const Duration(seconds: 180)),
+    );
+    return res.data ?? <String, dynamic>{};
+  }
+
   Future<List<Map<String, dynamic>>> fetchLiveReports() async {
     try {
       final res = await dio.get<Map<String, dynamic>>('/live/reports');

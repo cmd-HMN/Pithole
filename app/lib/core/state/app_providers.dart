@@ -251,6 +251,7 @@ class ReportsNotifier extends StateNotifier<List<DamageReport>> {
         annotatedImageUrl: _api.resolveUrl(m['annotatedImageUrl']?.toString()),
         depthImageUrl: _api.resolveUrl(m['depthImageUrl']?.toString()),
         reportPdfUrl: _api.resolveUrl(m['reportPdfUrl']?.toString()),
+        annotatedVideoUrl: _api.resolveUrl(m['annotatedVideoUrl']?.toString()),
         localImageBytes: localBytesById[id],
         detections: dets,
         areaPercent: ((m['areaPercent'] as num?) ?? 0).toDouble(),

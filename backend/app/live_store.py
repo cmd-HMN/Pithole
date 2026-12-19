@@ -178,6 +178,7 @@ class LiveStore:
             "annotated": "annotated.jpg",
             "depth": "depth.jpg",
             "pdf": "report.pdf",
+            "video": "analyzed.mp4",
         }.get(kind)
 
     def save_artifacts(
@@ -188,6 +189,7 @@ class LiveStore:
         annotated: bytes,
         depth: bytes,
         pdf: bytes,
+        video: bytes | None = None,
     ) -> None:
         safe_id = Path(report_id).name
         target = self.artifacts_dir / safe_id
@@ -196,6 +198,8 @@ class LiveStore:
         (target / "annotated.jpg").write_bytes(annotated)
         (target / "depth.jpg").write_bytes(depth)
         (target / "report.pdf").write_bytes(pdf)
+        if video:
+            (target / "analyzed.mp4").write_bytes(video)
 
     def load_artifact(self, report_id: str, kind: str) -> bytes | None:
         fname = self._artifact_filename(kind)

@@ -177,6 +177,7 @@ class DamageReport {
     this.annotatedImageUrl,
     this.depthImageUrl,
     this.reportPdfUrl,
+    this.annotatedVideoUrl,
     this.localImageBytes,
     this.detections = const [],
     this.areaPercent = 0.0,
@@ -199,6 +200,7 @@ class DamageReport {
   final String? annotatedImageUrl;
   final String? depthImageUrl;
   final String? reportPdfUrl;
+  final String? annotatedVideoUrl;
   final Uint8List? localImageBytes;
   final List<DetectionBox> detections;
   final double areaPercent;
@@ -233,6 +235,7 @@ class DamageReport {
       annotatedImageUrl: annotatedImageUrl,
       depthImageUrl: depthImageUrl,
       reportPdfUrl: reportPdfUrl,
+      annotatedVideoUrl: annotatedVideoUrl,
       localImageBytes: localImageBytes,
       detections: detections ?? this.detections,
       areaPercent: areaPercent ?? this.areaPercent,

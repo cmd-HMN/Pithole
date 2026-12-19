@@ -26,6 +26,7 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
   LatLng _pin = const LatLng(33.6844, 73.0479);
   String? _mediaName;
   Uint8List? _imageBytes;
+  Uint8List? _videoBytes;
   bool _submitting = false;
 
   void _notify(String msg, {bool isError = false, VoidCallback? retry}) {
@@ -48,10 +49,16 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
           ? await _picker.pickVideo(source: source, maxDuration: const Duration(seconds: 10))
           : await _picker.pickImage(source: source, maxWidth: 1280, imageQuality: 85);
       if (file != null && mounted) {
-        final bytes = isVideo ? null : await file.readAsBytes();
+        final bytes = await file.readAsBytes();
         setState(() {
           _mediaName = file.name;
-          _imageBytes = bytes;
+          if (isVideo) {
+            _videoBytes = bytes;
+            _imageBytes = null;
+          } else {
+            _imageBytes = bytes;
+            _videoBytes = null;
+          }
         });
         _notify('Attached ${file.name}');
       }
@@ -68,9 +75,10 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
   void _removeImage() {
     setState(() {
       _imageBytes = null;
+      _videoBytes = null;
       _mediaName = null;
     });
-    _notify('Photo removed');
+    _notify('Attachment removed');
   }
 
   Future<void> _submit() async {
@@ -83,8 +91,8 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
       _notify('Your CNIC verification is pending admin approval.', isError: true);
       return;
     }
-    if (_imageBytes == null) {
-      _notify('Please select or capture a road damage photo first.', isError: true);
+    if (_imageBytes == null && _videoBytes == null) {
+      _notify('Please select or capture a road damage photo or video first.', isError: true);
       return;
     }
 
@@ -92,14 +100,23 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
     final api = ref.read(apiClientProvider);
 
     try {
-      final data = await api.analyzeUploadedPhoto(
-        bytes: _imageBytes!,
-        filename: _mediaName ?? 'road.jpg',
-        roadType: _roadType,
-        latitude: _pin.latitude,
-        longitude: _pin.longitude,
-        userId: user?.uid ?? 'citizen-1',
-      );
+      final data = _videoBytes != null
+          ? await api.analyzeUploadedVideo(
+              bytes: _videoBytes!,
+              filename: _mediaName ?? 'road.mp4',
+              roadType: _roadType,
+              latitude: _pin.latitude,
+              longitude: _pin.longitude,
+              userId: user?.uid ?? 'citizen-1',
+            )
+          : await api.analyzeUploadedPhoto(
+              bytes: _imageBytes!,
+              filename: _mediaName ?? 'road.jpg',
+              roadType: _roadType,
+              latitude: _pin.latitude,
+              longitude: _pin.longitude,
+              userId: user?.uid ?? 'citizen-1',
+            );
       final sev = (data['severity'] as Map<String, dynamic>?) ?? const {};
       final pri = (data['priority'] as Map<String, dynamic>?) ?? const {};
       final detList = ((data['detections'] as List?) ?? const [])
@@ -121,6 +138,7 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
         annotatedImageUrl: api.resolveUrl(data['annotatedImageUrl']?.toString()),
         depthImageUrl: api.resolveUrl(data['depthImageUrl']?.toString()),
         reportPdfUrl: api.resolveUrl(data['reportPdfUrl']?.toString()),
+        annotatedVideoUrl: api.resolveUrl(data['annotatedVideoUrl']?.toString()),
         localImageBytes: _imageBytes,
         detections: detList,
         areaPercent: ((data['areaPercent'] as num?) ?? 0).toDouble(),
@@ -215,6 +233,50 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                   ),
                 ),
               ],
+            )
+          else if (_videoBytes != null)
+            Container(
+              height: 150,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: cs.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: cs.primary, width: 1.5),
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: cs.secondaryContainer,
+                    child: Icon(Icons.videocam_rounded, color: cs.primary, size: 28),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _mediaName ?? 'road_video.mp4',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${(_videoBytes!.length / (1024 * 1024)).toStringAsFixed(2)} MB • Per-frame D00–D40 + Depth analysis',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove video',
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: _removeImage,
+                  ),
+                ],
+              ),
             )
           else
             Container(

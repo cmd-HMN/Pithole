@@ -341,6 +341,126 @@ async def analyze_uploaded_image(
     }
 
 
+@app.post("/analyze-video")
+async def analyze_uploaded_video(
+    file: UploadFile = File(...),
+    road_type: str = Form("main road"),
+    latitude: float = Form(33.6844),
+    longitude: float = Form(73.0479),
+    user_id: str = Form("citizen-1"),
+    pipe: RoadDamageCVPipeline = Depends(get_pipeline),
+) -> dict[str, Any]:
+    """Per-frame video road damage detection + Depth Anything V2 + peak-frame SAM & PDF."""
+    import uuid
+
+    raw_bytes = await file.read()
+    if not raw_bytes or len(raw_bytes) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid or oversized video (max 50 MB).")
+
+    report_id = f"VID-{uuid.uuid4().hex[:6].upper()}"
+    async with gpu_semaphore:
+        v_res = await asyncio.to_thread(pipe.analyze_video, raw_bytes)
+
+    result = v_res.peak_result
+    dets_json = [d.to_dict() for d in result.detections]
+    sev_dict = {
+        "label": result.severity.label,
+        "score": result.severity.score,
+        "confidence": result.severity.confidence,
+        "needsManualReview": result.severity.needs_manual_review,
+    }
+    formula = compute_priority_formula(
+        severity_score=result.severity.score,
+        road_type=road_type,
+        nearby_count=0,
+        days_unresolved=0.0,
+        sensitive_poi_l=0,
+    )
+    report_dict = {
+        "id": report_id,
+        "location": {"latitude": latitude, "longitude": longitude},
+        "geohash": encode_geohash(latitude, longitude, 7),
+        "roadType": road_type,
+        "status": "Analyzed",
+        "detections": dets_json,
+        "areaPercent": result.area_percent,
+        "depthScore": result.depth_score,
+        "severity": sev_dict,
+    }
+    reasoning, action = deterministic_narrative({"report": report_dict, "formula": formula, "nearby_reports": []})
+    reasoning = (
+        f"[Video: {v_res.frames_analyzed} frames @ {v_res.avg_fps:.1f} FPS, "
+        f"{v_res.total_detections} total detections, peak frame #{v_res.peak_frame_idx}] {reasoning}"
+    )
+    report_dict["priority"] = {
+        "score": formula["P"],
+        "reasoning": reasoning,
+        "suggestedAction": action,
+        "nearbyCount": 0,
+    }
+    pdf_bytes = generate_repair_report_pdf(
+        report_dict,
+        original_img_bytes=v_res.peak_frame_jpeg,
+        annotated_img_bytes=result.annotated_jpeg,
+        depth_img_bytes=result.depth_jpeg,
+    )
+    _pdf_cache[report_id] = pdf_bytes
+    _live_store.save_artifacts(
+        report_id,
+        original=v_res.peak_frame_jpeg,
+        annotated=result.annotated_jpeg,
+        depth=result.depth_jpeg,
+        pdf=pdf_bytes,
+        video=v_res.annotated_video_mp4,
+    )
+    created_iso = datetime.now(timezone.utc).isoformat()
+    live_record = {
+        "id": report_id,
+        "userId": user_id,
+        "latitude": latitude,
+        "longitude": longitude,
+        "geohash": report_dict["geohash"],
+        "roadType": road_type,
+        "status": "Analyzed",
+        "createdAt": created_iso,
+        "detections": dets_json,
+        "areaPercent": result.area_percent,
+        "depthScore": result.depth_score,
+        "severity": sev_dict,
+        "priority": report_dict["priority"],
+        "imageUrl": f"/artifacts/{report_id}/original",
+        "annotatedImageUrl": f"/artifacts/{report_id}/annotated",
+        "depthImageUrl": f"/artifacts/{report_id}/depth",
+        "reportPdfUrl": f"/artifacts/{report_id}/pdf",
+        "annotatedVideoUrl": f"/artifacts/{report_id}/video",
+        "adminRemarks": "",
+        "isFlaggedFake": False,
+    }
+    _live_store.upsert_report(live_record)
+    await _broadcast_live("reports")
+    return {
+        "reportId": report_id,
+        "detections": dets_json,
+        "areaPercent": result.area_percent,
+        "depthScore": result.depth_score,
+        "severity": sev_dict,
+        "priority": report_dict["priority"],
+        "imageUrl": f"/artifacts/{report_id}/original",
+        "annotatedImageUrl": f"/artifacts/{report_id}/annotated",
+        "depthImageUrl": f"/artifacts/{report_id}/depth",
+        "reportPdfUrl": f"/artifacts/{report_id}/pdf",
+        "annotatedVideoUrl": f"/artifacts/{report_id}/video",
+        "videoSummary": {
+            "framesAnalyzed": v_res.frames_analyzed,
+            "totalDetections": v_res.total_detections,
+            "classCounts": v_res.class_counts,
+            "avgFps": v_res.avg_fps,
+            "peakFrameIdx": v_res.peak_frame_idx,
+        },
+        "timingsMs": result.timings_ms,
+    }
+
+
 @app.get("/live/reports")
 async def list_live_reports() -> dict[str, Any]:
     return {"reports": _live_store.list_reports()}
@@ -433,7 +553,11 @@ async def get_artifact(
 ) -> Response:
     blob = _live_store.load_artifact(report_id, kind)
     if blob is not None:
-        media = "application/pdf" if kind == "pdf" else "image/jpeg"
+        media = (
+            "application/pdf"
+            if kind == "pdf"
+            else ("video/mp4" if kind == "video" else "image/jpeg")
+        )
         return Response(content=blob, media_type=media)
     if kind == "pdf":
         fallback_rep = {

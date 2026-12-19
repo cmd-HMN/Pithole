@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
 from PIL import Image
@@ -39,6 +41,26 @@ class AnalysisResult:
     depth_jpeg: bytes
     timings_ms: dict[str, float] = field(default_factory=dict)
     peak_vram_mb: float = 0.0
+
+
+@dataclass
+class VideoAnalysisResult:
+    peak_result: AnalysisResult
+    peak_frame_jpeg: bytes
+    annotated_video_mp4: bytes
+    frames_analyzed: int
+    total_detections: int
+    class_counts: dict[str, int]
+    avg_fps: float
+    peak_frame_idx: int
+
+
+_VIDEO_CLASS_BGR = {
+    "D00": (255, 190, 60),
+    "D10": (60, 210, 255),
+    "D20": (60, 140, 255),
+    "D40": (70, 70, 255),
+}
 
 
 class RoadDamageCVPipeline:
@@ -161,3 +183,137 @@ class RoadDamageCVPipeline:
             },
             peak_vram_mb=round(peak_vram, 1),
         )
+
+    @staticmethod
+    def _box_depth_score(depth_norm: np.ndarray, bbox: list[float]) -> float:
+        h, w = depth_norm.shape[:2]
+        x1 = max(0, min(w - 1, int(bbox[0])))
+        y1 = max(0, min(h - 1, int(bbox[1])))
+        x2 = max(x1 + 1, min(w, int(bbox[2])))
+        y2 = max(y1 + 1, min(h, int(bbox[3])))
+        inner = depth_norm[y1:y2, x1:x2]
+        if inner.size == 0:
+            return 0.0
+        pad = max(8, int(0.15 * max(x2 - x1, y2 - y1)))
+        ring = depth_norm[max(0, y1 - pad) : min(h, y2 + pad), max(0, x1 - pad) : min(w, x2 + pad)]
+        contrast = abs(float(np.median(ring)) - float(np.percentile(inner, 20)))
+        return round(float(np.clip(contrast * 3.0, 0.0, 1.0)), 3)
+
+    @staticmethod
+    def _draw_video_boxes(img_bgr: np.ndarray, items: list[tuple[DetectionItem, float]]) -> np.ndarray:
+        canvas = img_bgr.copy()
+        for det, d_score in items:
+            color = _VIDEO_CLASS_BGR.get(det.cls_name, (70, 70, 255))
+            x1, y1, x2, y2 = [int(v) for v in det.bbox]
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2)
+            tag = f"{det.cls_name} {det.confidence:.2f} | d={d_score:.2f}"
+            (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+            ty1 = max(0, y1 - th - 10)
+            cv2.rectangle(canvas, (x1, ty1), (x1 + tw + 10, ty1 + th + 8), color, -1)
+            cv2.putText(canvas, tag, (x1 + 5, ty1 + th + 3), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (15, 15, 15), 2, cv2.LINE_AA)
+        return canvas
+
+    def analyze_video(self, video_bytes: bytes, max_sampled_frames: int = 45) -> VideoAnalysisResult:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_path = Path(tmpdir) / "input.mp4"
+            out_path = Path(tmpdir) / "analyzed.mp4"
+            in_path.write_bytes(video_bytes)
+
+            cap = cv2.VideoCapture(str(in_path))
+            if not cap.isOpened():
+                raise ValueError("Could not decode uploaded video.")
+
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+            src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
+            stride = max(1, total_frames // max(1, max_sampled_frames))
+            out_fps = max(2.0, src_fps / stride)
+            writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), out_fps, (1280, 360))
+
+            class_counts = {"D00": 0, "D10": 0, "D20": 0, "D40": 0}
+            frames_analyzed = 0
+            total_dets = 0
+            fps_samples: list[float] = []
+            best_score = (-1, -1.0)
+            best_frame_bgr: np.ndarray | None = None
+            best_frame_idx = 0
+            frame_idx = 0
+
+            # Keep depth model on GPU during video loop for speed
+            prev_seq = self.low_vram_sequential
+            if self.device.type == "cuda":
+                self.low_vram_sequential = False
+                self.depth_model.to(self.device)
+            try:
+                while True:
+                    ok, frame_bgr = cap.read()
+                    if not ok:
+                        break
+                    if frame_idx % stride == 0 and frames_analyzed < max_sampled_frames:
+                        t0 = time.perf_counter()
+                        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+                        dets = self._run_detector(rgb)
+                        depth_raw = self._run_depth(rgb)
+                        h, w = frame_bgr.shape[:2]
+                        depth_resized = cv2.resize(depth_raw, (w, h), interpolation=cv2.INTER_CUBIC)
+                        dmin, dmax = float(depth_resized.min()), float(depth_resized.max())
+                        depth_norm = (depth_resized - dmin) / max(dmax - dmin, 1e-6)
+                        depth_color = cv2.applyColorMap(np.clip(depth_norm * 255.0, 0, 255).astype(np.uint8), cv2.COLORMAP_TURBO)
+
+                        paired = [(d, self._box_depth_score(depth_norm, d.bbox)) for d in dets]
+                        for d, _ in paired:
+                            if d.cls_name in class_counts:
+                                class_counts[d.cls_name] += 1
+                        total_dets += len(dets)
+                        max_d = max((ds for _, ds in paired), default=0.0)
+                        dt_ms = (time.perf_counter() - t0) * 1000.0
+                        live_fps = 1000.0 / max(dt_ms, 1e-3)
+                        fps_samples.append(live_fps)
+
+                        left = cv2.resize(self._draw_video_boxes(frame_bgr, paired), (640, 360))
+                        right = cv2.resize(self._draw_video_boxes(depth_color, paired), (640, 360))
+                        comp = np.hstack([left, right])
+                        cv2.rectangle(comp, (0, 0), (1280, 34), (15, 23, 42), -1)
+                        hud = (
+                            f"Frame {frame_idx:03d} | {live_fps:.1f} FPS | "
+                            f"Dets: {len(dets)} | Max Depth: {max_d:.2f}  "
+                            "[LEFT: RGB + DXX]   [RIGHT: Depth Anything V2 Small]"
+                        )
+                        cv2.putText(comp, hud, (12, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (245, 248, 255), 1, cv2.LINE_AA)
+                        writer.write(comp)
+
+                        score_tuple = (len(dets), max_d)
+                        if best_frame_bgr is None or score_tuple > best_score:
+                            best_score = score_tuple
+                            best_frame_bgr = frame_bgr.copy()
+                            best_frame_idx = frame_idx
+                        frames_analyzed += 1
+                    frame_idx += 1
+            finally:
+                cap.release()
+                writer.release()
+                self.low_vram_sequential = prev_seq
+                if prev_seq and self.device.type == "cuda":
+                    self.depth_model.to("cpu")
+                    torch.cuda.empty_cache()
+
+            if best_frame_bgr is None:
+                raise ValueError("Video contained no readable frames.")
+
+            ok_enc, enc_buf = cv2.imencode(".jpg", best_frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+            if not ok_enc:
+                raise ValueError("Failed to encode peak video frame.")
+            peak_jpeg = enc_buf.tobytes()
+            peak_result = self.analyze(peak_jpeg)
+            out_mp4 = out_path.read_bytes() if out_path.exists() else b""
+            avg_fps = round(float(np.mean(fps_samples)), 2) if fps_samples else 0.0
+
+            return VideoAnalysisResult(
+                peak_result=peak_result,
+                peak_frame_jpeg=peak_jpeg,
+                annotated_video_mp4=out_mp4,
+                frames_analyzed=frames_analyzed,
+                total_detections=total_dets,
+                class_counts=class_counts,
+                avg_fps=avg_fps,
+                peak_frame_idx=best_frame_idx,
+            )
