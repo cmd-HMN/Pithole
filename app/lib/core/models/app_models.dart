@@ -64,6 +64,7 @@ class UserProfile {
     this.avatarBytes,
     this.dateOfBirth,
     this.cnicImageBytes,
+    this.hasCnic = false,
     this.verificationStatus = 'approved',
     this.strikes = const [],
     this.isBanned = false,
@@ -78,6 +79,7 @@ class UserProfile {
   final Uint8List? avatarBytes;
   final DateTime? dateOfBirth;
   final Uint8List? cnicImageBytes;
+  final bool hasCnic;
   final String verificationStatus; // 'pending' | 'approved' | 'rejected'
   final List<StrikeRecord> strikes;
   final bool isBanned;
@@ -94,6 +96,7 @@ class UserProfile {
     Uint8List? avatarBytes,
     DateTime? dateOfBirth,
     Uint8List? cnicImageBytes,
+    bool? hasCnic,
     String? verificationStatus,
     List<StrikeRecord>? strikes,
     bool? isBanned,
@@ -108,6 +111,7 @@ class UserProfile {
       avatarBytes: avatarBytes ?? this.avatarBytes,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth,
       cnicImageBytes: cnicImageBytes ?? this.cnicImageBytes,
+      hasCnic: hasCnic ?? this.hasCnic,
       verificationStatus: verificationStatus ?? this.verificationStatus,
       strikes: strikes ?? this.strikes,
       isBanned: isBanned ?? this.isBanned,
@@ -154,6 +158,8 @@ class PriorityInfo {
     required this.suggestedAction,
     this.nearbyCount = 0,
     this.isDuplicate = false,
+    this.duplicateOf,
+    this.breakdown = const {},
   });
 
   final double score;
@@ -161,6 +167,8 @@ class PriorityInfo {
   final String suggestedAction;
   final int nearbyCount;
   final bool isDuplicate;
+  final String? duplicateOf;
+  final Map<String, double> breakdown;
 }
 
 class DamageReport {

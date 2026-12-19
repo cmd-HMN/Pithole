@@ -218,7 +218,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   void _finish() {
-    ref.read(onboardingDoneProvider.notifier).state = true;
+    ref.read(onboardingDoneProvider.notifier).set(true);
     context.go('/login');
   }
 }

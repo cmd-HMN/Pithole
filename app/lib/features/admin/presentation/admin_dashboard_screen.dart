@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/network/live_socket.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
@@ -15,7 +16,7 @@ class AdminDashboardScreen extends ConsumerStatefulWidget {
 
 class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   final _searchCtrl = TextEditingController();
-  String _queueTab = 'Pending'; // Pending | Assigned | Resolved
+  String _queueTab = 'Pending'; // Pending | Assigned | Resolved | Rejected
   String _sevFilter = 'All';
   String _query = '';
 
@@ -29,13 +30,16 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final all = [...ref.watch(reportsProvider)]..sort((a, b) => b.priority.score.compareTo(a.priority.score));
+    final offline = ref.watch(connectionStatusProvider) == LiveConnectionState.offline;
     final pendingList = all.where((r) => r.status == 'Submitted' || r.status == 'Analyzed').toList();
     final assignedList = all.where((r) => r.status == 'Assigned').toList();
     final resolvedList = all.where((r) => r.status == 'Resolved').toList();
+    final rejectedList = all.where((r) => r.status == 'Rejected').toList();
 
     final baseList = switch (_queueTab) {
       'Assigned' => assignedList,
       'Resolved' => resolvedList,
+      'Rejected' => rejectedList,
       _ => pendingList,
     };
 
@@ -61,6 +65,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       ),
       body: Column(
         children: [
+          if (offline) const OfflineBanner(),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: IntrinsicHeight(
@@ -68,9 +73,11 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                 children: [
                   Expanded(child: _KpiBox(label: 'Pending', value: '${pendingList.length}', color: cs.primary, onTap: () => setState(() => _queueTab = 'Pending'))),
                   const VerticalDivider(width: 1),
-                  Expanded(child: _KpiBox(label: 'Assigned', value: '${assignedList.length}', color: Colors.amber.shade800, onTap: () => setState(() => _queueTab = 'Assigned'))),
+                  Expanded(child: _KpiBox(label: 'Assigned', value: '${assignedList.length}', color: const Color(0xFF92400E), onTap: () => setState(() => _queueTab = 'Assigned'))),
                   const VerticalDivider(width: 1),
                   Expanded(child: _KpiBox(label: 'Resolved', value: '${resolvedList.length}', color: Colors.green.shade700, onTap: () => setState(() => _queueTab = 'Resolved'))),
+                  const VerticalDivider(width: 1),
+                  Expanded(child: _KpiBox(label: 'Rejected', value: '${rejectedList.length}', color: cs.error, onTap: () => setState(() => _queueTab = 'Rejected'))),
                 ],
               ),
             ),
@@ -121,9 +128,10 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: SegmentedButton<String>(
               segments: [
-                ButtonSegment(value: 'Pending', label: Text('Pending (${pendingList.length})')),
-                ButtonSegment(value: 'Assigned', label: Text('Assigned (${assignedList.length})')),
-                ButtonSegment(value: 'Resolved', label: Text('Resolved (${resolvedList.length})')),
+                ButtonSegment(value: 'Pending', label: Text('Pend (${pendingList.length})')),
+                ButtonSegment(value: 'Assigned', label: Text('Crew (${assignedList.length})')),
+                ButtonSegment(value: 'Resolved', label: Text('Done (${resolvedList.length})')),
+                ButtonSegment(value: 'Rejected', label: Text('Rej (${rejectedList.length})')),
               ],
               selected: {_queueTab},
               onSelectionChanged: (s) => setState(() => _queueTab = s.first),
@@ -146,6 +154,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                       final r = filtered[i];
                       final isAssigned = r.status == 'Assigned';
                       final isResolved = r.status == 'Resolved';
+                      final isRejected = r.status == 'Rejected';
                       return InkWell(
                         onTap: () => context.push('/admin/report/${r.id}'),
                         child: Padding(
@@ -154,14 +163,18 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                             children: [
                               CircleAvatar(
                                 radius: 22,
-                                backgroundColor: isResolved
-                                    ? Colors.green.shade700
-                                    : (isAssigned ? Colors.amber.shade800 : cs.primary),
-                                child: isResolved
-                                    ? const Icon(Icons.check, color: Colors.white)
-                                    : (isAssigned
-                                        ? const Icon(Icons.engineering_rounded, color: Colors.white, size: 20)
-                                        : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800))),
+                                backgroundColor: isRejected
+                                    ? cs.error
+                                    : (isResolved
+                                        ? Colors.green.shade700
+                                        : (isAssigned ? const Color(0xFF92400E) : cs.primary)),
+                                child: isRejected
+                                    ? const Icon(Icons.close, color: Colors.white)
+                                    : (isResolved
+                                        ? const Icon(Icons.check, color: Colors.white)
+                                        : (isAssigned
+                                            ? const Icon(Icons.engineering_rounded, color: Colors.white, size: 20)
+                                            : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)))),
                               ),
                               const SizedBox(width: 14),
                               Expanded(

@@ -6,15 +6,23 @@ import 'package:flutter/foundation.dart';
 
 typedef LiveMessageHandler = void Function(Map<String, dynamic> message);
 
+enum LiveConnectionState { connecting, connected, offline }
+
 class LiveSocketClient {
-  LiveSocketClient({required this.baseUrl, required this.onMessage});
+  LiveSocketClient({
+    required this.baseUrl,
+    required this.onMessage,
+    this.onStatusChanged,
+  });
 
   final String baseUrl;
   final LiveMessageHandler onMessage;
+  final ValueChanged<LiveConnectionState>? onStatusChanged;
 
   WebSocket? _socket;
   Timer? _reconnectTimer;
   bool _disposed = false;
+  int _retryAttempt = 0;
 
   String get _wsUrl {
     if (baseUrl.startsWith('https://')) {
@@ -34,6 +42,7 @@ class LiveSocketClient {
 
   Future<void> _connect() async {
     if (_disposed) return;
+    onStatusChanged?.call(LiveConnectionState.connecting);
     try {
       final ws = await WebSocket.connect(_wsUrl).timeout(const Duration(seconds: 4));
       if (_disposed) {
@@ -41,6 +50,8 @@ class LiveSocketClient {
         return;
       }
       _socket = ws;
+      _retryAttempt = 0;
+      onStatusChanged?.call(LiveConnectionState.connected);
       ws.listen(
         (raw) {
           if (raw is! String) return;
@@ -49,13 +60,19 @@ class LiveSocketClient {
             if (decoded is Map<String, dynamic>) {
               onMessage(decoded);
             }
-          } catch (_) {}
+          } catch (e) {
+            debugPrint('LiveSocket decode error: $e');
+          }
         },
         onDone: _scheduleReconnect,
-        onError: (_) => _scheduleReconnect(),
+        onError: (Object e) {
+          debugPrint('LiveSocket error: $e');
+          _scheduleReconnect();
+        },
         cancelOnError: true,
       );
-    } catch (_) {
+    } catch (e) {
+      debugPrint('LiveSocket connect failed: $e');
       _scheduleReconnect();
     }
   }
@@ -63,8 +80,12 @@ class LiveSocketClient {
   void _scheduleReconnect() {
     if (_disposed) return;
     _socket = null;
+    onStatusChanged?.call(LiveConnectionState.offline);
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(const Duration(seconds: 3), _connect);
+    // Exponential backoff: 2s, 4s, 8s, capped at 15s
+    final delaySec = (2 << _retryAttempt.clamp(0, 3)).clamp(2, 15);
+    _retryAttempt = (_retryAttempt + 1).clamp(0, 4);
+    _reconnectTimer = Timer(Duration(seconds: delaySec), _connect);
   }
 
   void dispose() {

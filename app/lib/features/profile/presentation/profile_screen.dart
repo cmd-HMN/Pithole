@@ -22,10 +22,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _picker = ImagePicker();
   Uint8List? _customCoverBytes;
 
+  static const int _maxProfileBytes = 5 * 1024 * 1024;
+
   Future<void> _pickCover() async {
     try {
       final file = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85);
       if (file == null || !mounted) return;
+      final len = await file.length();
+      if (len > _maxProfileBytes) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Cover image must be 5 MB or smaller.')),
+          );
+        }
+        return;
+      }
       final bytes = await file.readAsBytes();
       setState(() => _customCoverBytes = bytes);
       if (mounted) {
@@ -33,7 +44,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Cover photo updated')),
         );
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Could not update cover photo.')),
+        );
+      }
+    }
   }
 
   Future<void> _pickAvatar(UserProfile? user) async {
@@ -41,8 +58,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     try {
       final file = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 512, imageQuality: 85);
       if (file == null || !mounted) return;
+      final len = await file.length();
+      if (len > _maxProfileBytes) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Profile photo must be 5 MB or smaller.')),
+          );
+        }
+        return;
+      }
       final bytes = await file.readAsBytes();
-      ref.read(accountsProvider.notifier).updateProfile(user.uid, avatarBytes: bytes);
+      await ref.read(accountsProvider.notifier).updateProfile(user.uid, avatarBytes: bytes);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Profile photo updated')),
@@ -223,8 +249,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     fit: StackFit.expand,
                     children: [
                       _customCoverBytes != null
-                          ? Image.memory(_customCoverBytes!, fit: BoxFit.cover)
-                          : Image.asset('assets/images/profile_banner.jpg', fit: BoxFit.cover),
+                          ? Image.memory(_customCoverBytes!, fit: BoxFit.cover, cacheWidth: 1200)
+                          : Image.asset('assets/images/profile_banner.jpg', fit: BoxFit.cover, cacheWidth: 1200),
                       Container(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
@@ -353,7 +379,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   title: const Text('Dark Appearance', style: TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: const Text('Switch between light and dark theme'),
                   value: mode == ThemeMode.dark,
-                  onChanged: (v) => ref.read(themeModeProvider.notifier).state = v ? ThemeMode.dark : ThemeMode.light,
+                  onChanged: (v) => ref.read(themeModeProvider.notifier).setDark(v),
                 ),
                 const Divider(height: 24),
                 Row(
@@ -407,7 +433,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   label: 'Sign Out',
                   secondary: true,
                   icon: Icons.logout_rounded,
-                  onPressed: () {
+                  onPressed: () async {
+                    await ref.read(apiClientProvider).logoutLive();
+                    if (!context.mounted) return;
                     ref.read(currentUserIdProvider.notifier).state = null;
                     context.go('/login');
                   },

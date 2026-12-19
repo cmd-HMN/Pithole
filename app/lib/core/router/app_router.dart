@@ -16,24 +16,44 @@ import '../../features/report/presentation/new_report_screen.dart';
 import '../state/app_providers.dart';
 import '../widgets/notification_bell.dart';
 
-final routerProvider = Provider<GoRouter>((ref) {
-  final authTuple = ref.watch(
-    currentUserProvider.select((u) => (uid: u?.uid, isAdmin: u?.isAdmin ?? false, isBanned: u?.isBanned ?? false)),
-  );
-  final onboarded = ref.watch(onboardingDoneProvider);
+class _RouterRefreshNotifier extends ChangeNotifier {
+  _RouterRefreshNotifier(this._ref) {
+    _ref.listen(currentUserProvider, (_, next) {
+      if (next != null && next.isBanned) {
+        Future.microtask(() {
+          _ref.read(apiClientProvider).logoutLive();
+          _ref.read(currentUserIdProvider.notifier).state = null;
+        });
+      }
+      notifyListeners();
+    });
+    _ref.listen(onboardingDoneProvider, (_, __) => notifyListeners());
+  }
 
-  return GoRouter(
-    initialLocation: onboarded ? '/login' : '/onboarding',
+  final Ref _ref;
+}
+
+final routerProvider = Provider<GoRouter>((ref) {
+  final refresh = _RouterRefreshNotifier(ref);
+  ref.onDispose(refresh.dispose);
+
+  final router = GoRouter(
+    initialLocation: ref.read(onboardingDoneProvider) ? '/login' : '/onboarding',
+    refreshListenable: refresh,
     redirect: (context, state) {
+      final user = ref.read(currentUserProvider);
       final loc = state.matchedLocation;
-      if (authTuple.uid == null || authTuple.isBanned) {
+      if (user == null || user.isBanned) {
         if (loc == '/onboarding' || loc == '/login') return null;
         return '/login';
       }
       if (loc == '/login' || loc == '/onboarding') {
-        return authTuple.isAdmin ? '/admin' : '/citizen/map';
+        return user.isAdmin ? '/admin' : '/citizen/map';
       }
-      if (!authTuple.isAdmin && loc.startsWith('/admin')) {
+      if (!user.isAdmin && loc.startsWith('/admin')) {
+        return '/citizen/map';
+      }
+      if (!user.isApproved && loc == '/report/new') {
         return '/citizen/map';
       }
       return null;
@@ -63,6 +83,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/admin/report/:id', builder: (_, state) => AdminReportDetailScreen(reportId: state.pathParameters['id']!)),
     ],
   );
+  ref.onDispose(router.dispose);
+  return router;
 });
 
 class _CitizenShell extends StatelessWidget {
