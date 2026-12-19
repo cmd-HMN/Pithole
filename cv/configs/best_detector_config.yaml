@@ -2,5 +2,11 @@ deployment_model_family: yolo11s_or_yolo12s_rdd2022
 best_5ep_local_model: fasterrcnn_resnet50_fpn_v2
 recommended_4gb_backend_model: yolo11s
 input_resolution: 640
-optimal_conf_threshold: 0.6
+optimal_conf_threshold: 0.8
+per_model_optimal_conf:
+  yolo12s_rdd2022_hf: 0.4
+  ssdlite320_mobilenet_v3_large: 0.35
+  yolo11s: 0.05
+  rtdetr-l: 0.3
+  fasterrcnn_resnet50_fpn_v2: 0.8
 manual_review_conf_threshold: 0.5

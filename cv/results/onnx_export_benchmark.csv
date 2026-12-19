@@ -1,0 +1,5 @@
+backend,size_MB,median_ms,p95_ms,batch,imgsz
+PyTorch FP32 (RTX 3050 CUDA),18.29,38.79,39.77,1,640
+PyTorch FP16 (RTX 3050 CUDA),18.29,40.33,40.93,1,640
+ONNX Runtime CPU FP32,36.14,292.24,296.91,1,640
+ONNX Runtime CPU INT8 (dynamic),9.39,417.8,422.42,1,640

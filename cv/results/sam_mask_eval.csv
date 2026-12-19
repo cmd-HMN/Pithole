@@ -1,3 +1,3 @@
-variant,images_eval,mean_area_pct,latency_ms_rtx3050,peak_vram_mb
-mobile_sam.pt,12,15.31,50.3,885.7
-sam2.1_t.pt,12,8.55,66.1,999.0
+variant,images_eval,countries,mean_area_pct,latency_ms_rtx3050,peak_vram_mb,notes
+mobile_sam.pt,12,4,9.2,147.2,283.2,Stratified 4-country eval; Repair class filtered; external yolo12s boxes (ref only)
+sam2.1_t.pt,12,4,6.93,273.9,537.0,Stratified 4-country eval; Repair class filtered; external yolo12s boxes (ref only)
