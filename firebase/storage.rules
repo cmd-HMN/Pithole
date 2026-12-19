@@ -10,17 +10,22 @@ service firebase.storage {
     }
 
     function isAdmin() {
-      return isSignedIn() && request.auth.token.role == 'admin';
+      return isSignedIn() && (
+        request.auth.token.role == 'admin' ||
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
     }
 
     match /reports/{uid}/{reportId}/{fileName} {
       allow read: if isOwner(uid) || isAdmin();
 
-      // Citizens upload only compressed images (<= 10 MB) or short videos (<= 25 MB) into their own folder.
-      allow write: if isOwner(uid) && (
-        (request.resource.contentType.matches('image/.*') && request.resource.size <= 10 * 1024 * 1024) ||
-        (request.resource.contentType.matches('video/.*') && request.resource.size <= 25 * 1024 * 1024)
-      );
+      // Citizens upload only original media into their own folder; backend Admin SDK writes annotated/depth/PDF.
+      allow write: if isOwner(uid)
+        && fileName in ['original.jpg', 'original.jpeg', 'original.png', 'original.mp4']
+        && (
+          (request.resource.contentType.matches('image/.*') && request.resource.size <= 15 * 1024 * 1024) ||
+          (request.resource.contentType.matches('video/.*') && request.resource.size <= 50 * 1024 * 1024)
+        );
     }
   }
 }

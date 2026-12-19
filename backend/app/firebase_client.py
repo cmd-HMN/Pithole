@@ -2,10 +2,37 @@
 
 from __future__ import annotations
 
+import ipaddress
+import logging
+import socket
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
+
+from .auth import ensure_firebase_initialized
+
+logger = logging.getLogger(__name__)
+MAX_REMOTE_IMAGE_BYTES = 15 * 1024 * 1024
+
+
+def validate_safe_image_url(url: str) -> str:
+    """Allow only public HTTPS URLs to prevent SSRF against internal/loopback/metadata hosts."""
+    parsed = urlparse(url.strip())
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError("imageUrl must use https:// with a valid hostname.")
+    host = parsed.hostname
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve image host: {host}") from exc
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+            raise ValueError("imageUrl resolves to a disallowed private or internal IP address.")
+    return url.strip()
 
 
 class FirebaseService:
@@ -16,17 +43,15 @@ class FirebaseService:
         self._bucket = None
         self._enabled = False
         if service_account_path and Path(service_account_path).exists():
-            import firebase_admin
-            from firebase_admin import credentials, firestore, storage
+            from firebase_admin import firestore, storage
 
-            if not firebase_admin._apps:
-                cred = credentials.Certificate(service_account_path)
-                opts = {"storageBucket": storage_bucket} if storage_bucket else {}
-                firebase_admin.initialize_app(cred, opts)
+            ensure_firebase_initialized(service_account_path, storage_bucket)
             self._db = firestore.client()
             if storage_bucket:
                 self._bucket = storage.bucket()
             self._enabled = True
+        else:
+            logger.info("Firebase service account not configured; Firestore/Storage/FCM disabled.")
 
     @property
     def enabled(self) -> bool:
@@ -71,17 +96,29 @@ class FirebaseService:
         return (doc.to_dict() or {}).get("fcmToken") if doc.exists else None
 
     def upload_bytes(self, blob_path: str, content: bytes, content_type: str) -> str:
+        """Upload privately (never make_public) and return a short-lived signed URL."""
         if not self._bucket:
             return f"local://{blob_path}"
         blob = self._bucket.blob(blob_path)
         blob.upload_from_string(content, content_type=content_type)
-        blob.make_public()
-        return str(blob.public_url)
+        try:
+            return str(blob.generate_signed_url(version="v4", expiration=timedelta(hours=24), method="GET"))
+        except Exception as exc:
+            logger.warning("Signed URL generation failed for %s: %s", blob_path, exc)
+            return f"gs://{self._bucket.name}/{blob_path}"
 
     def download_bytes(self, url: str) -> bytes:
-        resp = httpx.get(url, timeout=15.0)
-        resp.raise_for_status()
-        return resp.content
+        safe_url = validate_safe_image_url(url)
+        chunks: list[bytes] = []
+        total = 0
+        with httpx.stream("GET", safe_url, timeout=15.0, follow_redirects=False) as resp:
+            resp.raise_for_status()
+            for chunk in resp.iter_bytes():
+                total += len(chunk)
+                if total > MAX_REMOTE_IMAGE_BYTES:
+                    raise ValueError("Remote image exceeds 15 MB limit.")
+                chunks.append(chunk)
+        return b"".join(chunks)
 
     def send_fcm_notification(self, token: str | None, title: str, body: str, data: dict[str, str]) -> bool:
         if not self._enabled or not token:
@@ -96,5 +133,6 @@ class FirebaseService:
             )
             messaging.send(msg)
             return True
-        except Exception:
+        except Exception as exc:
+            logger.warning("FCM notification failed: %s", exc)
             return False

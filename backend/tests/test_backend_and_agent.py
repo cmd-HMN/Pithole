@@ -167,3 +167,95 @@ def test_live_store_persists_across_restarts(tmp_path):
     assert store2.load_artifact("ISB-1", "depth") == b"dep"
     assert store2.load_artifact("ISB-1", "pdf") == b"%PDF-1.4"
     assert store2.load_artifact("ISB-1", "video") == b"ftypmp42"
+
+
+def test_idor_blocked_on_cached_report_pdf():
+    from backend.app.main import _cache_pdf, _pdf_cache
+
+    client = TestClient(app)
+    fb = FakeFirebase()
+    _cache_pdf("rep-1", b"%PDF-1.4 secret")
+    app.dependency_overrides[get_current_user] = lambda: AuthUser(uid="other-user", role="citizen")
+    app.dependency_overrides[get_firebase] = lambda: fb
+    try:
+        resp = client.get("/report/rep-1")
+        assert resp.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+        _pdf_cache.pop("rep-1", None)
+
+
+def test_ssrf_blocks_http_and_loopback():
+    import pytest
+    from backend.app.firebase_client import validate_safe_image_url
+
+    with pytest.raises(ValueError):
+        validate_safe_image_url("http://127.0.0.1:8000/secret")
+    with pytest.raises(ValueError):
+        validate_safe_image_url("https://127.0.0.1/internal")
+    with pytest.raises(ValueError):
+        validate_safe_image_url("file:///etc/passwd")
+
+
+def test_pdf_generator_escapes_xml_injection():
+    rep = {
+        "id": "<b>BAD</b>",
+        "latitude": 33.68,
+        "longitude": 73.04,
+        "roadType": "main road <unclosed",
+        "status": "Analyzed",
+        "detections": [{"class": "D40<x>", "confidence": 0.9}],
+        "severity": {"label": "High", "score": 0.9, "confidence": 0.9},
+        "priority": {
+            "score": 80.0,
+            "reasoning": "Score 80.00/100 with <font color='red'>malicious</font> & unclosed <b>tag",
+            "suggestedAction": "Inspect <now> & repair",
+            "nearbyCount": 0,
+        },
+    }
+    pdf = generate_repair_report_pdf(rep)
+    assert pdf.startswith(b"%PDF-1.") and len(pdf) > 1000
+
+
+def test_nan_formula_and_validator_d40_regression():
+    from backend.app.agent.graph import parse_llm_response
+    from backend.app.agent.tools import extract_lat_lon
+
+    f = compute_priority_formula(float("nan"), "main road", 0, float("nan"), 0)
+    assert f["S"] == 0.0 and f["A"] == 0.0 and f["P"] == 20.0
+
+    # P=40 must NOT falsely match "D40" when the score is wrong or missing
+    formula_40 = {"P": 40.0, "S": 0.5, "R": 0.6, "N": 0.0, "A": 0.0, "L": 0.0}
+    assert not validate_llm_numbers("Detected class D40 pothole with severe crack damage.", formula_40, 12.0)
+    assert not validate_llm_numbers("Priority score is 40.00/100 with affected area 99.0%.", formula_40, 12.0)
+    assert validate_llm_numbers("Priority score is 40.00/100 with affected area 12.0%.", formula_40, 12.0)
+
+    r_txt, a_txt = parse_llm_response("**Reasoning:** Score is 40.00/100.\n**Action:** Patch within 48h.")
+    assert "40.00/100" in r_txt and "Patch" in a_txt
+
+    # Top-level LiveStore lat/lon extraction
+    assert extract_lat_lon({"latitude": 33.68, "longitude": 73.04}) == (33.68, 73.04)
+
+
+def test_livestore_hashing_sessions_and_path_traversal(tmp_path):
+    import pytest
+    from backend.app.live_store import LiveStore, verify_password
+
+    store = LiveStore(tmp_path / "live_store")
+    admin = store.ensure_default_admin("admin@test.com", "supersecret123")
+    assert "passwordHash" not in admin and "password" not in admin
+
+    raw = store.get_account_by_email_raw("admin@test.com")
+    assert raw is not None and raw["passwordHash"].startswith("pbkdf2_sha256$")
+    assert verify_password("supersecret123", raw["passwordHash"])
+    assert not verify_password("wrong", raw["passwordHash"])
+
+    tok = store.create_session(admin["uid"], "admin")
+    assert store.get_session(tok) == {"uid": admin["uid"], "role": "admin"}
+    store.delete_sessions_for_user(admin["uid"])
+    assert store.get_session(tok) is None
+
+    # Path traversal blocked
+    assert store.artifact_path("../../etc/passwd", "pdf") is None
+    with pytest.raises(ValueError):
+        store.save_artifacts("../escape", original=b"x", annotated=b"x", depth=b"x", pdf=b"x")

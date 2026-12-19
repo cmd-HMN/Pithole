@@ -1,7 +1,8 @@
-"""8-node LangGraph prioritization agent: deterministic tools + Groq narrative + numeric validator."""
+"""5-node LangGraph prioritization agent: deterministic tools + Groq narrative + numeric validator."""
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, TypedDict
@@ -17,6 +18,8 @@ from .tools import (
     query_overpass_sensitive_poi,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class AgentState(TypedDict, total=False):
     report_id: str
@@ -26,6 +29,7 @@ class AgentState(TypedDict, total=False):
     duplicate_of: str | None
     sensitive_l: int
     osm_failed: bool
+    llm_failed: bool
     formula: dict[str, float]
     reasoning: str
     suggested_action: str
@@ -62,17 +66,24 @@ def deterministic_narrative(state: AgentState) -> tuple[str, str]:
 
 
 def validate_llm_numbers(text: str, formula: dict[str, float], area_pct: float) -> bool:
-    """Verify the LLM narrative quotes the exact priority score P and does not contradict S or area."""
+    """Verify the LLM narrative quotes the exact priority score P (no 'D40' false match) and valid area."""
     if not text or len(text.strip()) < 20:
         return False
-    p_str = f"{formula['P']:.2f}"
-    p_int = str(int(round(formula["P"])))
-    if p_str not in text and f"{formula['P']:.1f}" not in text and p_int not in text:
+    p = float(formula["P"])
+    p_patterns = [
+        rf"(?<![A-Za-z0-9.]){re.escape(f'{p:.2f}')}(?![0-9])",
+        rf"(?<![A-Za-z0-9.]){re.escape(f'{p:.1f}')}(?![0-9])",
+        rf"(?<![A-Za-z0-9.]){re.escape(str(int(round(p))))}(?![0-9.])\s*(?:/\s*100|out of 100)",
+    ]
+    if not any(re.search(pat, text, re.IGNORECASE) for pat in p_patterns):
         return False
-    # Reject any hallucinated score > 100 or negative priority mention
-    for m in re.findall(r"priority\s*(?:score)?\s*(?:of|is|=|:)?\s*(-?\d+(?:\.\d+)?)", text.lower()):
-        val = float(m)
-        if abs(val - formula["P"]) > 0.5:
+    # Reject hallucinated priority scores (supports "P = 99", "priority score is 99/100", etc.)
+    for m in re.findall(r"(?:priority\s*(?:score)?|\bp)\s*(?:of|is|=|:)?\s*(-?\d+(?:\.\d+)?)", text.lower()):
+        if abs(float(m) - p) > 0.5:
+            return False
+    # Reject contradicted area percentage if explicitly quoted
+    for m in re.findall(r"area[^.\n]{0,20}?(-?\d+(?:\.\d+)?)\s*%", text.lower()):
+        if abs(float(m) - float(area_pct)) > 1.0:
             return False
     return True
 
@@ -83,7 +94,7 @@ def build_prioritization_graph(
     overpass_fn: Callable[[float, float], tuple[int, bool]] | None = None,
     llm_draft_fn: Callable[[AgentState], tuple[str, str]] | None = None,
 ):
-    """Build and compile the 8-node LangGraph prioritization workflow."""
+    """Build and compile the 5-node LangGraph prioritization workflow."""
     poi_lookup = overpass_fn or query_overpass_sensitive_poi
 
     def n_load_report(state: AgentState) -> AgentState:
@@ -118,16 +129,25 @@ def build_prioritization_graph(
 
     def n_draft_and_validate(state: AgentState) -> AgentState:
         area = float(state["report"].get("areaPercent", 0.0))
+        llm_failed = False
         if llm_draft_fn is not None:
-            for _ in range(2):
+            for attempt in range(2):
                 try:
                     reasoning, action = llm_draft_fn(state)
-                    if validate_llm_numbers(reasoning, state["formula"], area):
-                        return {"reasoning": reasoning, "suggested_action": action, "validation_passed": True}
-                except Exception:
+                    if action and action.strip() and validate_llm_numbers(reasoning, state["formula"], area):
+                        return {
+                            "reasoning": reasoning.strip(),
+                            "suggested_action": action.strip(),
+                            "validation_passed": True,
+                            "llm_failed": False,
+                        }
+                    logger.info("LLM narrative validation rejected on attempt %d for %s", attempt + 1, state.get("report_id"))
+                except Exception as exc:
+                    llm_failed = True
+                    logger.warning("Groq LLM call failed for %s: %s", state.get("report_id"), exc)
                     break
         reasoning, action = deterministic_narrative(state)
-        return {"reasoning": reasoning, "suggested_action": action, "validation_passed": True}
+        return {"reasoning": reasoning, "suggested_action": action, "validation_passed": True, "llm_failed": llm_failed}
 
     graph = StateGraph(AgentState)
     graph.add_node("load_report", n_load_report)
@@ -145,13 +165,27 @@ def build_prioritization_graph(
     return graph.compile()
 
 
+def parse_llm_response(text: str) -> tuple[str, str]:
+    """Case-insensitive parser tolerating markdown bold **REASONING:** / **ACTION:** markers."""
+    cleaned = re.sub(r"\*\*", "", text).strip()
+    m = re.search(r"action\s*:\s*", cleaned, re.IGNORECASE)
+    if m:
+        reasoning_part = cleaned[: m.start()]
+        action_part = cleaned[m.end() :].strip()
+    else:
+        reasoning_part = cleaned
+        action_part = "Schedule field inspection and repair."
+    reasoning = re.sub(r"^\s*reasoning\s*:\s*", "", reasoning_part, flags=re.IGNORECASE).strip()
+    return reasoning, action_part or "Schedule field inspection and repair."
+
+
 def make_groq_drafter(api_key: str, model_name: str) -> Callable[[AgentState], tuple[str, str]] | None:
     """Create a Groq free-tier narrative drafter (LLM writes prose only, never computes scores)."""
     if not api_key or api_key == "your_groq_api_key_here":
         return None
     from langchain_groq import ChatGroq
 
-    llm = ChatGroq(api_key=api_key, model=model_name, temperature=0.1, max_tokens=280)
+    llm = ChatGroq(api_key=api_key, model=model_name, temperature=0.1, max_tokens=280, timeout=15.0, max_retries=1)
 
     def _draft(state: AgentState) -> tuple[str, str]:
         f = state["formula"]
@@ -167,9 +201,6 @@ def make_groq_drafter(api_key: str, model_name: str) -> Callable[[AgentState], t
             f"- Sensitive facility nearby (school/hospital): {'Yes (L=1)' if f['L'] >= 1 else 'No (L=0)'}\n"
             "Format strictly as:\nREASONING: <2 sentences>\nACTION: <1 sentence>"
         )
-        text = str(llm.invoke(prompt).content)
-        reasoning = text.split("ACTION:")[0].replace("REASONING:", "").strip()
-        action = text.split("ACTION:")[1].strip() if "ACTION:" in text else "Schedule field inspection and repair."
-        return reasoning, action
+        return parse_llm_response(str(llm.invoke(prompt).content))
 
     return _draft

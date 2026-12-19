@@ -1,10 +1,11 @@
-"""ReportLab PDF repair report generator containing all required evidence and AI disclaimer."""
+"""ReportLab PDF repair report generator with XML escaping and AI disclaimer."""
 
 from __future__ import annotations
 
 import io
 from datetime import datetime, timezone
 from typing import Any
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -14,6 +15,10 @@ from reportlab.platypus import Image as RLImage
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from .agent.tools import extract_lat_lon
+
+
+def _esc(val: Any) -> str:
+    return escape(str(val if val is not None else ""))
 
 
 def generate_repair_report_pdf(
@@ -31,7 +36,9 @@ def generate_repair_report_pdf(
     body = ParagraphStyle("BodyCustom", parent=styles["BodyText"], fontSize=9.5, leading=13)
     disclaimer_style = ParagraphStyle("Disclaimer", parent=styles["BodyText"], fontSize=8.5, textColor=colors.HexColor("#B91C1C"))
 
-    report_id = str(report.get("id", "unknown"))
+    report_id = _esc(report.get("id", "unknown"))
+    status_txt = _esc(report.get("status", "Analyzed"))
+    road_type = _esc(report.get("roadType", "street"))
     lat, lon = extract_lat_lon(report)
     osm_link = f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=18/{lat:.6f}/{lon:.6f}"
     sev = report.get("severity") or {}
@@ -42,12 +49,12 @@ def generate_repair_report_pdf(
         Paragraph("Road Damage Repair Report", title_style),
         Paragraph(
             f"<b>Report ID:</b> {report_id} &nbsp;|&nbsp; <b>Generated:</b> {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} "
-            f"&nbsp;|&nbsp; <b>Status:</b> {report.get('status', 'Analyzed')}",
+            f"&nbsp;|&nbsp; <b>Status:</b> {status_txt}",
             body,
         ),
         Paragraph(
-            f"<b>Location:</b> {lat:.6f}, {lon:.6f} (<link href='{osm_link}' color='blue'>Open in OpenStreetMap</link>) "
-            f"&nbsp;|&nbsp; <b>Road Type:</b> {report.get('roadType', 'street')}",
+            f"<b>Location:</b> {lat:.6f}, {lon:.6f} (<link href='{escape(osm_link)}' color='blue'>Open in OpenStreetMap</link>) "
+            f"&nbsp;|&nbsp; <b>Road Type:</b> {road_type}",
             body,
         ),
         Spacer(1, 8),
@@ -57,7 +64,7 @@ def generate_repair_report_pdf(
     img_cells = []
     for label, raw in [("Original", original_img_bytes), ("Detections + SAM Mask", annotated_img_bytes), ("Relative Depth Map", depth_img_bytes)]:
         if raw:
-            img_cells.append([RLImage(io.BytesIO(raw), width=5.4 * cm, height=4.0 * cm), Paragraph(f"<i>{label}</i>", body)])
+            img_cells.append([RLImage(io.BytesIO(raw), width=5.4 * cm, height=4.0 * cm), Paragraph(f"<i>{_esc(label)}</i>", body)])
     if img_cells:
         story.append(Paragraph("Visual Evidence", h2))
         img_tbl = Table([[c[0] for c in img_cells], [c[1] for c in img_cells]])
@@ -66,14 +73,14 @@ def generate_repair_report_pdf(
         story.append(Spacer(1, 8))
 
     # Metrics summary table
-    story.append(Paragraph("CV Analysis & Priority Breakdown", h2))
-    det_summary = ", ".join(f"{d.get('class')} ({float(d.get('confidence', 0)):.2f})" for d in dets) or "None"
+    story.append(Paragraph("CV Analysis &amp; Priority Breakdown", h2))
+    det_summary = ", ".join(f"{_esc(d.get('class'))} ({float(d.get('confidence', 0)):.2f})" for d in dets) or "None"
     metrics_data = [
         ["Metric", "Measured Value"],
         ["Detected Damage Classes", det_summary],
         ["Affected Area (relative %)", f"{float(report.get('areaPercent', 0.0)):.2f}%"],
         ["Relative Depth Score (0–1)", f"{float(report.get('depthScore', 0.0)):.3f}"],
-        ["Severity", f"{sev.get('label', 'Low')} (S={float(sev.get('score', 0.0)):.3f}, conf={float(sev.get('confidence', 0.0)):.2f})"],
+        ["Severity", f"{_esc(sev.get('label', 'Low'))} (S={float(sev.get('score', 0.0)):.3f}, conf={float(sev.get('confidence', 0.0)):.2f})"],
         ["Priority Score (P)", f"{float(pri.get('score', 0.0)):.2f} / 100"],
         ["Nearby Related Reports (100 m)", str(pri.get("nearbyCount", 0))],
     ]
@@ -95,9 +102,9 @@ def generate_repair_report_pdf(
     story.append(Spacer(1, 8))
 
     story.append(Paragraph("Priority Reasoning", h2))
-    story.append(Paragraph(str(pri.get("reasoning", "Deterministic priority calculation completed.")), body))
+    story.append(Paragraph(_esc(pri.get("reasoning", "Deterministic priority calculation completed.")), body))
     story.append(Paragraph("Suggested Maintenance Action", h2))
-    story.append(Paragraph(str(pri.get("suggestedAction", "Schedule municipal field inspection.")), body))
+    story.append(Paragraph(_esc(pri.get("suggestedAction", "Schedule municipal field inspection.")), body))
     story.append(Spacer(1, 12))
     story.append(
         Paragraph(
