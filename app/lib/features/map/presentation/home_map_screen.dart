@@ -8,6 +8,7 @@ import '../../../core/models/app_models.dart';
 import '../../../core/network/live_socket.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
@@ -32,25 +33,29 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
     final brightness = Theme.of(context).brightness;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Road Damage Map'),
         actions: const [NotificationBellButton()],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          if (user != null && !user.isApproved) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                behavior: SnackBarBehavior.floating,
-                content: Text('Your CNIC verification is pending admin approval.'),
-              ),
-            );
-            return;
-          }
-          context.push('/report/new');
-        },
-        icon: const Icon(Icons.add_a_photo_rounded),
-        label: const Text('Report Damage'),
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: 72),
+        child: FloatingActionButton.extended(
+          onPressed: () {
+            if (user != null && !user.isApproved) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  content: Text('Your CNIC verification is pending admin approval.'),
+                ),
+              );
+              return;
+            }
+            context.push('/report/new');
+          },
+          icon: const Icon(Icons.add_a_photo_rounded),
+          label: const Text('Report Damage'),
+        ),
       ),
       body: Column(
         children: [
@@ -67,55 +72,67 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
               ),
             ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: ['All', 'High', 'Medium', 'Low']
-                  .map(
-                    (f) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(f),
-                        selected: _severityFilter == f,
-                        onSelected: (_) => setState(() => _severityFilter = f),
+          Expanded(
+            child: Stack(
+              children: [
+                FlutterMap(
+                  options: const MapOptions(
+                    initialCenter: LatLng(33.6844, 73.0479),
+                    initialZoom: 11.5,
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'pk.edu.comsats.pithole',
+                    ),
+                    MarkerLayer(
+                      markers: filtered.map((r) {
+                        final color = AppColors.severityColor(r.severity.label, brightness);
+                        return Marker(
+                          point: LatLng(r.latitude, r.longitude),
+                          width: 48,
+                          height: 48,
+                          child: GestureDetector(
+                            onTap: () => _showPreviewSheet(context, r),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: color,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 2.5),
+                              ),
+                              child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 22),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
+                Positioned(
+                  top: 10,
+                  left: 12,
+                  right: 12,
+                  child: GlassSurface(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    borderRadius: 999,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: ['All', 'High', 'Medium', 'Low']
+                            .map(
+                              (f) => Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(f),
+                                  selected: _severityFilter == f,
+                                  onSelected: (_) => setState(() => _severityFilter = f),
+                                ),
+                              ),
+                            )
+                            .toList(),
                       ),
                     ),
-                  )
-                  .toList(),
-            ),
-          ),
-          Expanded(
-            child: FlutterMap(
-              options: const MapOptions(
-                initialCenter: LatLng(33.6844, 73.0479),
-                initialZoom: 11.5,
-              ),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'pk.edu.comsats.pithole',
-                ),
-                MarkerLayer(
-                  markers: filtered.map((r) {
-                    final color = AppColors.severityColor(r.severity.label, brightness);
-                    return Marker(
-                      point: LatLng(r.latitude, r.longitude),
-                      width: 48,
-                      height: 48,
-                      child: GestureDetector(
-                        onTap: () => _showPreviewSheet(context, r),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: color,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2.5),
-                          ),
-                          child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 22),
-                        ),
-                      ),
-                    );
-                  }).toList(),
+                  ),
                 ),
               ],
             ),

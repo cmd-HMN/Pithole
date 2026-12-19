@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/network/live_socket.dart';
 import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
@@ -52,6 +53,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     }).toList();
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Priority Queue'),
         actions: [
@@ -66,8 +68,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
       body: Column(
         children: [
           if (offline) const OfflineBanner(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          GlassSurface(
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
             child: IntrinsicHeight(
               child: Row(
                 children: [
@@ -82,8 +85,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               ),
             ),
           ),
-          const Divider(height: 1),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
@@ -146,65 +148,61 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     title: 'No $_queueTab reports found',
                     subtitle: _query.isNotEmpty ? 'Try a different search term.' : 'Reports in this stage will appear here.',
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                : ListView.builder(
+                    padding: const EdgeInsets.only(top: 6, bottom: 96),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final r = filtered[i];
                       final isAssigned = r.status == 'Assigned';
                       final isResolved = r.status == 'Resolved';
                       final isRejected = r.status == 'Rejected';
-                      return InkWell(
+                      return GlassListTileSurface(
                         onTap: () => context.push('/admin/report/${r.id}'),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 22,
-                                backgroundColor: isRejected
-                                    ? cs.error
-                                    : (isResolved
-                                        ? Colors.green.shade700
-                                        : (isAssigned ? const Color(0xFF92400E) : cs.primary)),
-                                child: isRejected
-                                    ? const Icon(Icons.close, color: Colors.white)
-                                    : (isResolved
-                                        ? const Icon(Icons.check, color: Colors.white)
-                                        : (isAssigned
-                                            ? const Icon(Icons.engineering_rounded, color: Colors.white, size: 20)
-                                            : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)))),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Text('${r.id} • P=${r.priority.score.toStringAsFixed(1)}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                                        SeverityBadge(label: r.severity.label),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text('${r.roadType}  •  ${r.status}  •  Nearby: ${r.priority.nearbyCount}'),
-                                    if (r.adminRemarks.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        r.adminRemarks,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w600),
-                                      ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 22,
+                              backgroundColor: isRejected
+                                  ? cs.error
+                                  : (isResolved
+                                      ? Colors.green.shade700
+                                      : (isAssigned ? const Color(0xFF92400E) : cs.primary)),
+                              child: isRejected
+                                  ? const Icon(Icons.close, color: Colors.white)
+                                  : (isResolved
+                                      ? const Icon(Icons.check, color: Colors.white)
+                                      : (isAssigned
+                                          ? const Icon(Icons.engineering_rounded, color: Colors.white, size: 20)
+                                          : Text('#${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)))),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text('${r.id} • P=${r.priority.score.toStringAsFixed(1)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                                      SeverityBadge(label: r.severity.label),
                                     ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text('${r.roadType}  •  ${r.status}  •  Nearby: ${r.priority.nearbyCount}'),
+                                  if (r.adminRemarks.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      r.adminRemarks,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, color: cs.primary, fontWeight: FontWeight.w600),
+                                    ),
                                   ],
-                                ),
+                                ],
                               ),
-                              const Icon(Icons.chevron_right_rounded),
-                            ],
-                          ),
+                            ),
+                            const Icon(Icons.chevron_right_rounded),
+                          ],
                         ),
                       );
                     },

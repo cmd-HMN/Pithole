@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/fullscreen_image_viewer.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
@@ -228,14 +229,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider);
     final mode = ref.watch(themeModeProvider);
+    final reduceTransparency = ref.watch(reduceTransparencyProvider);
     final allAlerts = ref.watch(appNotificationsProvider);
     final alerts = user == null ? const <AppNotification>[] : allAlerts.where((n) => n.userId == user.uid).toList();
     final cs = Theme.of(context).colorScheme;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('Profile & Settings')),
       body: ListView(
-        padding: EdgeInsets.zero,
+        padding: const EdgeInsets.only(bottom: 100),
         children: [
           Stack(
             clipBehavior: Clip.none,
@@ -381,6 +384,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   value: mode == ThemeMode.dark,
                   onChanged: (v) => ref.read(themeModeProvider.notifier).setDark(v),
                 ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Reduce Transparency', style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: const Text('Use opaque high-contrast surfaces instead of blur'),
+                  value: reduceTransparency,
+                  onChanged: (v) => ref.read(reduceTransparencyProvider.notifier).set(v),
+                ),
                 const Divider(height: 24),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -403,28 +414,36 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ...alerts.map(
                     (n) {
                       final color = notificationColor(n.type, cs);
-                      return Column(
-                        children: [
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: CircleAvatar(
+                      return GlassListTileSurface(
+                        margin: const EdgeInsets.symmetric(vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        onTap: () {
+                          ref.read(appNotificationsProvider.notifier).markRead(n.id);
+                          if (n.actionRoute != null) context.push(n.actionRoute!);
+                        },
+                        child: Row(
+                          children: [
+                            CircleAvatar(
                               backgroundColor: color.withValues(alpha: 0.14),
                               child: Icon(notificationIcon(n.type), color: color, size: 20),
                             ),
-                            title: Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800)),
-                            subtitle: Text(n.body),
-                            trailing: IconButton(
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(n.title, style: TextStyle(fontWeight: n.isRead ? FontWeight.w600 : FontWeight.w800)),
+                                  Text(n.body, style: const TextStyle(fontSize: 13)),
+                                ],
+                              ),
+                            ),
+                            IconButton(
                               tooltip: 'Clear notification',
                               icon: const Icon(Icons.close, size: 18),
                               onPressed: () => ref.read(appNotificationsProvider.notifier).remove(n.id),
                             ),
-                            onTap: () {
-                              ref.read(appNotificationsProvider.notifier).markRead(n.id);
-                              if (n.actionRoute != null) context.push(n.actionRoute!);
-                            },
-                          ),
-                          const Divider(height: 1),
-                        ],
+                          ],
+                        ),
                       );
                     },
                   ),

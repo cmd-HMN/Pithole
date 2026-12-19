@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'glass_theme.dart';
+
 class AppColors {
   // Light theme (WCAG AA verified >= 4.5:1 text, >= 3.0:1 UI)
   static const lightCanvas = Color(0xFFF0F2F7);
@@ -147,13 +149,22 @@ class AppTheme {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: AppColors.lightCanvas,
+          backgroundColor: Color(0xB8F0F4FC),
           foregroundColor: AppColors.lightInkPrimary,
           elevation: 0,
+          scrolledUnderElevation: 0,
           centerTitle: false,
           titleTextStyle: TextStyle(color: AppColors.lightInkPrimary, fontSize: 20, fontWeight: FontWeight.w800),
         ),
-        extensions: const [SoftUiTokens.light],
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Color(0xEAF8FAFC),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xF2F8FAFC),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        ),
+        extensions: const [SoftUiTokens.light, GlassTokens.light],
       );
 
   static ThemeData get dark => ThemeData(
@@ -187,12 +198,21 @@ class AppTheme {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: AppColors.darkCanvas,
+          backgroundColor: Color(0xB8111827),
           foregroundColor: AppColors.darkInkPrimary,
           elevation: 0,
+          scrolledUnderElevation: 0,
           centerTitle: false,
           titleTextStyle: TextStyle(color: AppColors.darkInkPrimary, fontSize: 20, fontWeight: FontWeight.w800),
         ),
-        extensions: const [SoftUiTokens.dark],
+        bottomSheetTheme: const BottomSheetThemeData(
+          backgroundColor: Color(0xEA1A2232),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        ),
+        dialogTheme: DialogThemeData(
+          backgroundColor: const Color(0xF21A2232),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        ),
+        extensions: const [SoftUiTokens.dark, GlassTokens.dark],
       );
 }
