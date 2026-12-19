@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/glass_theme.dart';
 
 class SoftCard extends StatelessWidget {
   const SoftCard({
@@ -46,6 +47,7 @@ class SoftButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final g = GlassTokens.of(context);
     final cs = Theme.of(context).colorScheme;
     final child = isLoading
         ? SizedBox(
@@ -53,7 +55,7 @@ class SoftButton extends StatelessWidget {
             height: 20,
             child: CircularProgressIndicator(
               strokeWidth: 2.2,
-              color: secondary ? cs.primary : cs.onPrimary,
+              color: secondary ? g.inkPrimary : g.onAccent,
             ),
           )
         : Row(
@@ -61,7 +63,7 @@ class SoftButton extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 8)],
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             ],
           );
 
@@ -72,8 +74,10 @@ class SoftButton extends StatelessWidget {
         child: OutlinedButton(
           onPressed: isLoading ? null : onPressed,
           style: OutlinedButton.styleFrom(
-            side: BorderSide(color: cs.primary, width: 1.5),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            backgroundColor: g.surfaceStrongTint,
+            foregroundColor: g.inkPrimary,
+            side: BorderSide(color: cs.primary.withValues(alpha: 0.45), width: 1.2),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(g.radiusPill)),
           ),
           child: child,
         ),
@@ -85,9 +89,9 @@ class SoftButton extends StatelessWidget {
       child: FilledButton(
         onPressed: isLoading ? null : onPressed,
         style: FilledButton.styleFrom(
-          backgroundColor: cs.primary,
-          foregroundColor: cs.onPrimary,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          backgroundColor: g.accent,
+          foregroundColor: g.onAccent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(g.radiusPill)),
         ),
         child: child,
       ),
@@ -117,7 +121,7 @@ class SoftTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<SoftUiTokens>() ?? SoftUiTokens.light;
+    final g = GlassTokens.of(context);
     return TextFormField(
       controller: controller,
       obscureText: obscureText,
@@ -128,14 +132,14 @@ class SoftTextField extends StatelessWidget {
         labelText: label,
         prefixIcon: prefixIcon != null ? Icon(prefixIcon) : null,
         filled: true,
-        fillColor: tokens.cardColor,
+        fillColor: g.surfaceStrongTint,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: tokens.borderColor),
+          borderRadius: BorderRadius.circular(g.radiusMd),
+          borderSide: BorderSide(color: g.borderColor),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: tokens.borderColor),
+          borderRadius: BorderRadius.circular(g.radiusMd),
+          borderSide: BorderSide(color: g.borderColor),
         ),
       ),
     );

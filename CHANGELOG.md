@@ -87,3 +87,21 @@ Running record of all fixes, CV optimizations, UI branches, and reading list add
 - **Contents:** **120 unique direct URLs** + **90 Viva Questions & Short Answers** (10 per topic), tagged `MUST-READ` / `SHOULD-READ` / `OPTIONAL`, grounded in real repo files.
 - **Verification:** Live HTTP `GET` + `<title>` verification passed on **119 / 120 URLs** (fixed 5 outdated/404/403 doc links; explicitly flagged `doi.org/10.1137/0330046` as HTTP 403 paywall/bot-check).
 
+---
+
+## Branch `ui/glass` — Phase 3: Reversible iOS "Liquid Glass" UI Redesign
+
+> **Flutter UI only** — zero backend, API, or CV changes. Revert cleanly anytime with `git switch docs/reading-list` (or `git switch cv/optimize` / `git revert <commit>`).
+
+### Before / After
+- **Before (`cv/optimize`):** Flat opaque `NavigationBar`, solid rectangular buttons (`radius=12`), plain `Divider`-separated list rows, no ambient background depth, no "Reduce Transparency" toggle in Profile.
+- **After (`ui/glass`):**
+  - Centralized `GlassTokens` (`app/lib/core/theme/glass_theme.dart`) for light & dark frosted translucent fills, specular top/bottom gradients, thin light borders, blur sigmas (`14px` bars / `20px` sheets), continuous radii (`14/20/28/999`), spacing, and opaque high-contrast fallback tokens.
+  - Zero-dependency custom primitives (`app/lib/core/widgets/glass_widgets.dart`): `GlassSurface` (`BackdropFilter` + `ImageFilter.blur` with automatic opaque fallback on `reduceTransparencyProvider` / `highContrast`), `GlassListTileSurface` (translucent, **no `BackdropFilter` inside scrolling lists** for 60 fps), `GlassAmbientBackground`, floating `GlassBottomNavBar`, and `GlassPillButton` (`minHeight: 48px`, WCAG AA).
+  - Updated `AppTheme` (`app_theme.dart`), `SoftButton`/`SoftTextField` (`soft_widgets.dart`), floating frosted capsule nav & springy slide/fade route transitions (`app_router.dart`), floating frosted map severity chip bar (`home_map_screen.dart`), frosted login form (`login_screen.dart`), frosted headers + `GlassListTileSurface` rows (`admin_dashboard_screen.dart`, `admin_users_screen.dart`, `my_reports_screen.dart`), and **Reduce Transparency** accessibility switch (`profile_screen.dart`).
+- **How to revert:**
+  - Switch back keeping `READING_LIST.md`: `git switch docs/reading-list`
+  - Switch back to pre-UI & pre-docs CV state: `git switch cv/optimize`
+  - Or revert commit(s) if merged: `git revert <ui-glass-commit>`
+- **Evidence:** `cd app && flutter analyze --no-fatal-infos && flutter test` (0 errors, 0 warnings; **7/7 tests passed** including Light/Dark `GlassTokens` WCAG AA contrast, `GlassSurface` reduced-transparency toggle removing `BackdropFilter`, and `GlassPillButton >= 44px` tap target).
+

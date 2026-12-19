@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class MyReportsScreen extends ConsumerStatefulWidget {
@@ -23,6 +24,7 @@ class _MyReportsScreenState extends ConsumerState<MyReportsScreen> {
     final filtered = _statusFilter == 'All' ? mine : mine.where((r) => r.status == _statusFilter).toList();
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('My Reports')),
       body: Column(
         children: [
@@ -53,32 +55,28 @@ class _MyReportsScreenState extends ConsumerState<MyReportsScreen> {
                     actionLabel: 'Create First Report',
                     onAction: () => context.push('/report/new'),
                   )
-                : ListView.separated(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                : ListView.builder(
+                    padding: const EdgeInsets.only(top: 4, bottom: 96),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final r = filtered[i];
-                      return InkWell(
+                      return GlassListTileSurface(
                         onTap: () => context.push('/report/${r.id}'),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(r.id, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                                  SeverityBadge(label: r.severity.label),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-                              Text('Road: ${r.roadType}  •  Area: ${r.areaPercent.toStringAsFixed(1)}%  •  Status: ${r.status}'),
-                              const SizedBox(height: 12),
-                              StatusTimeline(currentStatus: r.status),
-                            ],
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(r.id, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                                SeverityBadge(label: r.severity.label),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text('Road: ${r.roadType}  •  Area: ${r.areaPercent.toStringAsFixed(1)}%  •  Status: ${r.status}'),
+                            const SizedBox(height: 12),
+                            StatusTimeline(currentStatus: r.status),
+                          ],
                         ),
                       );
                     },

@@ -6,6 +6,7 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/live_socket.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/fullscreen_image_viewer.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
@@ -69,6 +70,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
     };
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Citizen Accounts'),
         actions: [
@@ -106,12 +108,13 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                         ? 'New citizen CNIC registrations awaiting approval will appear here.'
                         : 'Accounts in this category will appear here.',
                   )
-                : ListView.separated(
+                : ListView.builder(
+                    padding: const EdgeInsets.only(top: 6, bottom: 96),
                     itemCount: list.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final u = list[i];
-                      return _UserRow(
+                      return GlassListTileSurface(
+                        child: _UserRow(
                         user: u,
                         dobText: _formatDob(u.dateOfBirth),
                         accent: cs.primary,
@@ -149,6 +152,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                             nextBan ? '${u.name} banned.' : '${u.name} unbanned.',
                           );
                         },
+                        ),
                       );
                     },
                   ),

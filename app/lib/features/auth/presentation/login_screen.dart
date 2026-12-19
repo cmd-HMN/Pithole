@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/state/app_providers.dart';
+import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -227,12 +228,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 );
               },
             ),
-            // Clean solid bottom login form
+            // Frosted glass bottom login form
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 8, 28, 32),
+                child: GlassSurface(
+                  margin: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+                  padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+                  borderRadius: 26,
+                  strong: true,
                   child: Form(
                     key: _formKey,
                     child: Column(
