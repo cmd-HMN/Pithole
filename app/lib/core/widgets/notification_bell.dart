@@ -153,20 +153,19 @@ class _PopupNotificationHostState extends ConsumerState<PopupNotificationHost> {
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(currentUserProvider);
-    final notifications = ref.watch(appNotificationsProvider);
-
-    if (user != null) {
-      final pending = notifications.where((n) => n.userId == user.uid && n.requiresPopup).toList();
-      if (pending.isNotEmpty && _showingId != pending.first.id) {
-        final next = pending.first;
-        _showingId = next.id;
+    // React via ref.listen instead of mutating _showingId inside build().
+    ref.listen<List<AppNotification>>(appNotificationsProvider, (_, next) {
+      final user = ref.read(currentUserProvider);
+      if (user == null || _showingId != null) return;
+      final pending = next.where((n) => n.userId == user.uid && n.requiresPopup).toList();
+      if (pending.isNotEmpty) {
+        final item = pending.first;
+        _showingId = item.id;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _showPopup(next);
+          if (mounted) _showPopup(item);
         });
       }
-    }
+    });
     return widget.child;
   }
 

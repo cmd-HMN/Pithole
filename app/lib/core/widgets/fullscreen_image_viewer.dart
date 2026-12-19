@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -41,7 +40,9 @@ class _FullscreenImageDialogState extends State<_FullscreenImageDialog> {
     try {
       Uint8List? bytes = widget.imageBytes;
       if (bytes == null && widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
-        final resp = await Dio().get<List<int>>(widget.imageUrl!, options: Options(responseType: ResponseType.bytes));
+        final resp = await Dio(
+          BaseOptions(connectTimeout: const Duration(seconds: 8), receiveTimeout: const Duration(seconds: 30)),
+        ).get<List<int>>(widget.imageUrl!, options: Options(responseType: ResponseType.bytes));
         if (resp.data != null) bytes = Uint8List.fromList(resp.data!);
       }
       if (bytes == null) throw Exception('No image data available to save.');
@@ -78,7 +79,13 @@ class _FullscreenImageDialogState extends State<_FullscreenImageDialog> {
     if (widget.imageBytes != null) {
       content = Image.memory(widget.imageBytes!, fit: BoxFit.contain);
     } else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
-      content = Image.network(widget.imageUrl!, fit: BoxFit.contain);
+      content = Image.network(
+        widget.imageUrl!,
+        fit: BoxFit.contain,
+        loadingBuilder: (_, child, progress) =>
+            progress == null ? child : const CircularProgressIndicator(color: Colors.white),
+        errorBuilder: (_, __, ___) => const Text('Could not load image', style: TextStyle(color: Colors.white)),
+      );
     } else {
       content = const Text('Image not available', style: TextStyle(color: Colors.white));
     }

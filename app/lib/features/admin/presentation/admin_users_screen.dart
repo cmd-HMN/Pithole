@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/app_models.dart';
+import '../../../core/network/api_client.dart';
+import '../../../core/network/live_socket.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/fullscreen_image_viewer.dart';
 import '../../../core/widgets/notification_bell.dart';
@@ -15,23 +17,53 @@ class AdminUsersScreen extends ConsumerStatefulWidget {
 }
 
 class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
-  String _tab = 'Pending'; // Pending | Approved | Banned
+  String _tab = 'Pending'; // Pending | Approved | Rejected | Banned
 
   String _formatDob(DateTime? d) {
     if (d == null) return 'Not provided';
     return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
 
+  Future<void> _viewCnic(UserProfile u) async {
+    final bytes = u.cnicImageBytes ?? await ref.read(accountsProvider.notifier).fetchCnicBytes(u.uid);
+    if (!mounted) return;
+    if (bytes == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(behavior: SnackBarBehavior.floating, content: Text('No CNIC image available for this account.')),
+      );
+      return;
+    }
+    showFullscreenImage(context, title: '${u.name} • CNIC', imageBytes: bytes);
+  }
+
+  Future<void> _runAccountAction(Future<void> Function() action, String okMsg) async {
+    try {
+      await action();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(behavior: SnackBarBehavior.floating, content: Text(okMsg)),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(behavior: SnackBarBehavior.floating, content: Text(e.message)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final offline = ref.watch(connectionStatusProvider) == LiveConnectionState.offline;
     final citizens = ref.watch(accountsProvider).where((u) => !u.isAdmin).toList();
     final pending = citizens.where((u) => u.verificationStatus == 'pending' && !u.isBanned).toList();
     final approved = citizens.where((u) => u.verificationStatus == 'approved' && !u.isBanned).toList();
+    final rejected = citizens.where((u) => u.verificationStatus == 'rejected' && !u.isBanned).toList();
     final banned = citizens.where((u) => u.isBanned).toList();
 
     final list = switch (_tab) {
       'Approved' => approved,
+      'Rejected' => rejected,
       'Banned' => banned,
       _ => pending,
     };
@@ -50,13 +82,15 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
       ),
       body: Column(
         children: [
+          if (offline) const OfflineBanner(),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: SegmentedButton<String>(
               segments: [
-                ButtonSegment(value: 'Pending', label: Text('Pending (${pending.length})')),
-                ButtonSegment(value: 'Approved', label: Text('Verified (${approved.length})')),
-                ButtonSegment(value: 'Banned', label: Text('Banned (${banned.length})')),
+                ButtonSegment(value: 'Pending', label: Text('Pend (${pending.length})')),
+                ButtonSegment(value: 'Approved', label: Text('OK (${approved.length})')),
+                ButtonSegment(value: 'Rejected', label: Text('Rej (${rejected.length})')),
+                ButtonSegment(value: 'Banned', label: Text('Ban (${banned.length})')),
               ],
               selected: {_tab},
               onSelectionChanged: (s) => setState(() => _tab = s.first),
@@ -81,53 +115,38 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                         user: u,
                         dobText: _formatDob(u.dateOfBirth),
                         accent: cs.primary,
-                        onViewCnic: u.cnicImageBytes == null
-                            ? null
-                            : () => showFullscreenImage(
-                                  context,
-                                  title: '${u.name} • CNIC',
-                                  imageBytes: u.cnicImageBytes,
-                                ),
+                        onViewCnic: (!u.hasCnic && u.cnicImageBytes == null) ? null : () => _viewCnic(u),
                         onApprove: u.verificationStatus != 'approved' && !u.isBanned
-                            ? () {
-                                ref.read(accountsProvider.notifier).setVerification(u.uid, 'approved');
-                                ref.read(appNotificationsProvider.notifier).push(
-                                      userId: u.uid,
-                                      title: 'Account Approved!',
-                                      body: 'Your CNIC verification has been approved. You can now submit road damage reports.',
-                                      type: 'approved',
-                                      requiresPopup: true,
-                                      actionRoute: '/report/new',
-                                      actionLabel: 'Report Damage',
-                                    );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(behavior: SnackBarBehavior.floating, content: Text('${u.name} approved.')),
-                                );
-                              }
+                            ? () => _runAccountAction(() async {
+                                  await ref.read(accountsProvider.notifier).setVerification(u.uid, 'approved');
+                                  ref.read(appNotificationsProvider.notifier).push(
+                                        userId: u.uid,
+                                        title: 'Account Approved!',
+                                        body: 'Your CNIC verification has been approved. You can now submit road damage reports.',
+                                        type: 'approved',
+                                        requiresPopup: true,
+                                        actionRoute: '/report/new',
+                                        actionLabel: 'Report Damage',
+                                      );
+                                }, '${u.name} approved.')
                             : null,
                         onReject: u.verificationStatus == 'pending'
-                            ? () {
-                                ref.read(accountsProvider.notifier).setVerification(u.uid, 'rejected');
-                                ref.read(appNotificationsProvider.notifier).push(
-                                      userId: u.uid,
-                                      title: 'Verification Declined',
-                                      body: 'Your CNIC verification could not be approved. Please contact municipal support.',
-                                      type: 'rejected',
-                                      requiresPopup: true,
-                                    );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(behavior: SnackBarBehavior.floating, content: Text('${u.name} rejected.')),
-                                );
-                              }
+                            ? () => _runAccountAction(() async {
+                                  await ref.read(accountsProvider.notifier).setVerification(u.uid, 'rejected');
+                                  ref.read(appNotificationsProvider.notifier).push(
+                                        userId: u.uid,
+                                        title: 'Verification Declined',
+                                        body: 'Your CNIC verification could not be approved. Please contact municipal support.',
+                                        type: 'rejected',
+                                        requiresPopup: true,
+                                      );
+                                }, '${u.name} rejected.')
                             : null,
                         onToggleBan: () {
                           final nextBan = !u.isBanned;
-                          ref.read(accountsProvider.notifier).setBanned(u.uid, nextBan);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              behavior: SnackBarBehavior.floating,
-                              content: Text(nextBan ? '${u.name} banned.' : '${u.name} unbanned.'),
-                            ),
+                          _runAccountAction(
+                            () => ref.read(accountsProvider.notifier).setBanned(u.uid, nextBan),
+                            nextBan ? '${u.name} banned.' : '${u.name} unbanned.',
                           );
                         },
                       );
@@ -201,7 +220,7 @@ class _UserRow extends StatelessWidget {
                   onTap: onViewCnic,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(user.cnicImageBytes!, width: 64, height: 42, fit: BoxFit.cover),
+                    child: Image.memory(user.cnicImageBytes!, width: 64, height: 42, fit: BoxFit.cover, cacheWidth: 160),
                   ),
                 ),
             ],

@@ -55,7 +55,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       final file = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1280, imageQuality: 85);
       if (file == null || !mounted) return;
+      final sizeBytes = await file.length();
+      if (sizeBytes > 5 * 1024 * 1024) {
+        if (mounted) setState(() => _error = 'CNIC photo must be 5 MB or smaller.');
+        return;
+      }
       final bytes = await file.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _cnicBytes = bytes;
         _cnicName = file.name;
@@ -74,8 +80,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _loading = true;
       _error = null;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 180));
-    if (!mounted) return;
 
     final accounts = ref.read(accountsProvider.notifier);
 
@@ -94,13 +98,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         });
         return;
       }
-      final (user, err) = accounts.registerCitizen(
+      final (user, err) = await accounts.registerWithServer(
         name: _nameCtrl.text.trim(),
         email: _emailCtrl.text.trim(),
         password: _passCtrl.text,
         dateOfBirth: _dob!,
         cnicImageBytes: _cnicBytes!,
       );
+      if (!mounted) return;
       if (err != null || user == null) {
         setState(() {
           _loading = false;
@@ -129,14 +134,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       return;
     }
 
-    var (user, err) = accounts.authenticate(_emailCtrl.text.trim(), _passCtrl.text);
-    if (user == null) {
-      await accounts.syncFromBackend();
-      if (!mounted) return;
-      final retry = accounts.authenticate(_emailCtrl.text.trim(), _passCtrl.text);
-      user = retry.$1;
-      err = retry.$2;
-    }
+    final (user, err) = await accounts.loginWithServer(_emailCtrl.text.trim(), _passCtrl.text);
+    if (!mounted) return;
     if (err != null || user == null) {
       setState(() {
         _loading = false;
@@ -273,7 +272,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           label: 'Email',
                           keyboardType: TextInputType.emailAddress,
                           prefixIcon: Icons.email_outlined,
-                          validator: (v) => (v == null || !v.contains('@')) ? 'Enter a valid email' : null,
+                          validator: (v) {
+                            final email = (v ?? '').trim();
+                            if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+                              return 'Enter a valid email address';
+                            }
+                            return null;
+                          },
                         ),
                         const SizedBox(height: 14),
                         TextFormField(
@@ -310,7 +315,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               children: [
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(12),
-                                  child: Image.memory(_cnicBytes!, height: 140, width: double.infinity, fit: BoxFit.cover),
+                                  child: Image.memory(_cnicBytes!, height: 140, width: double.infinity, fit: BoxFit.cover, cacheWidth: 600),
                                 ),
                                 Positioned(
                                   top: 8,

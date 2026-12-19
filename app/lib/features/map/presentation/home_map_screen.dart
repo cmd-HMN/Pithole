@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../../core/models/app_models.dart';
+import '../../../core/network/live_socket.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/notification_bell.dart';
@@ -23,6 +24,7 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider);
+    final offline = ref.watch(connectionStatusProvider) == LiveConnectionState.offline;
     final legitReports = ref.watch(reportsProvider).where((r) => r.isLegit).toList();
     final filtered = _severityFilter == 'All'
         ? legitReports
@@ -52,10 +54,11 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
       ),
       body: Column(
         children: [
+          if (offline) const OfflineBanner(),
           if (user != null && !user.isApproved)
             Container(
               width: double.infinity,
-              color: Colors.amber.shade800,
+              color: const Color(0xFF92400E),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(
                 user.verificationStatus == 'rejected'
@@ -98,8 +101,8 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
                     final color = AppColors.severityColor(r.severity.label, brightness);
                     return Marker(
                       point: LatLng(r.latitude, r.longitude),
-                      width: 44,
-                      height: 44,
+                      width: 48,
+                      height: 48,
                       child: GestureDetector(
                         onTap: () => _showPreviewSheet(context, r),
                         child: Container(

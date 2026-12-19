@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/state/app_providers.dart';
+import '../../../core/utils/safe_launcher.dart';
 import '../../../core/widgets/fullscreen_image_viewer.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
@@ -34,7 +34,18 @@ class ReportDetailScreen extends ConsumerWidget {
                     onTap: () => showFullscreenImage(context, title: '${r.id} • Mask', imageUrl: r.annotatedImageUrl),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
-                      child: Image.network(r.annotatedImageUrl!, height: 170, fit: BoxFit.cover),
+                      child: Image.network(
+                        r.annotatedImageUrl!,
+                        height: 170,
+                        fit: BoxFit.cover,
+                        loadingBuilder: (_, child, p) => p == null
+                            ? child
+                            : const SizedBox(height: 170, child: Center(child: CircularProgressIndicator())),
+                        errorBuilder: (_, __, ___) => const SizedBox(
+                          height: 170,
+                          child: Center(child: Icon(Icons.broken_image_outlined)),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -45,7 +56,18 @@ class ReportDetailScreen extends ConsumerWidget {
                       onTap: () => showFullscreenImage(context, title: '${r.id} • Depth', imageUrl: r.depthImageUrl),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
-                        child: Image.network(r.depthImageUrl!, height: 170, fit: BoxFit.cover),
+                        child: Image.network(
+                          r.depthImageUrl!,
+                          height: 170,
+                          fit: BoxFit.cover,
+                          loadingBuilder: (_, child, p) => p == null
+                              ? child
+                              : const SizedBox(height: 170, child: Center(child: CircularProgressIndicator())),
+                          errorBuilder: (_, __, ___) => const SizedBox(
+                            height: 170,
+                            child: Center(child: Icon(Icons.broken_image_outlined)),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -69,6 +91,38 @@ class ReportDetailScreen extends ConsumerWidget {
           Text('Affected Area: ${r.areaPercent.toStringAsFixed(1)}%  •  Depth Score: ${r.depthScore.toStringAsFixed(2)}  •  Confidence: ${(r.severity.confidence * 100).toStringAsFixed(0)}%'),
           const Divider(height: 32),
           Text('Priority: ${r.priority.score.toStringAsFixed(1)} / 100', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          if (r.priority.breakdown.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: r.priority.breakdown.entries
+                  .map(
+                    (e) => Chip(
+                      label: Text('${e.key}: ${e.value.toStringAsFixed(1)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          if (r.detections.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('Detected Damage Classes', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: r.detections
+                  .map(
+                    (d) => Chip(
+                      label: Text('${d.damageClass} ${(d.confidence * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
           const SizedBox(height: 8),
           Text(r.priority.reasoning),
           const SizedBox(height: 8),
@@ -79,9 +133,7 @@ class ReportDetailScreen extends ConsumerWidget {
               label: 'Watch Analyzed Video (RGB + Depth)',
               secondary: true,
               icon: Icons.play_circle_outline_rounded,
-              onPressed: () {
-                launchUrl(Uri.parse(api.resolveUrl(r.annotatedVideoUrl)), mode: LaunchMode.externalApplication);
-              },
+              onPressed: () => openExternalUrlSafely(context, api.resolveUrl(r.annotatedVideoUrl)),
             ),
             const SizedBox(height: 12),
           ],
@@ -93,7 +145,7 @@ class ReportDetailScreen extends ConsumerWidget {
               final url = (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty)
                   ? api.resolveUrl(r.reportPdfUrl)
                   : '${api.baseUrl}/artifacts/${r.id}/pdf?road_type=${Uri.encodeComponent(r.roadType)}&severity=${r.severity.label}&priority_score=${r.priority.score}&area_pct=${r.areaPercent}&depth_score=${r.depthScore}&lat=${r.latitude}&lon=${r.longitude}';
-              launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+              openExternalUrlSafely(context, url);
             },
           ),
           if (r.adminRemarks.isNotEmpty) ...[

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:road_damage_app/core/models/app_models.dart';
 import 'package:road_damage_app/core/state/app_providers.dart';
 import 'package:road_damage_app/core/theme/app_theme.dart';
 import 'package:road_damage_app/core/utils/geohash.dart';
@@ -50,8 +51,10 @@ void main() {
         home: const Scaffold(
           body: Column(
             children: [
+              OfflineBanner(message: 'Offline mode'),
               SeverityBadge(label: 'High'),
               StatusTimeline(currentStatus: 'Assigned'),
+              StatusTimeline(currentStatus: 'Rejected'),
               Expanded(
                 child: StateView(
                   kind: ViewStateKind.offline,
@@ -64,8 +67,10 @@ void main() {
         ),
       ),
     );
+    expect(find.text('Offline mode'), findsOneWidget);
     expect(find.text('High'), findsOneWidget);
     expect(find.text('Assigned'), findsOneWidget);
+    expect(find.text('Rejected (failed verification)'), findsOneWidget);
     expect(find.text('No internet connection'), findsOneWidget);
   });
 
@@ -78,9 +83,17 @@ void main() {
     expect(find.text('Pithole Road Intelligence'), findsOneWidget);
   });
 
-  test('Default admin login, CNIC pending approval, and 3-strike auto-ban work', () {
-    final notifier = AccountsNotifier();
-    final (admin, adminErr) = notifier.authenticate('admin@gmail.com', '12345678900900');
+  test('Local account auth, CNIC pending approval, and 3-strike auto-ban work', () async {
+    const testAdmin = UserProfile(
+      uid: 'test-admin',
+      name: 'Test Officer',
+      email: 'officer@example.test',
+      role: 'admin',
+      password: 'test-only-password',
+      verificationStatus: 'approved',
+    );
+    final notifier = AccountsNotifier(null, const [testAdmin]);
+    final (admin, adminErr) = notifier.authenticate('officer@example.test', 'test-only-password');
     expect(adminErr, isNull);
     expect(admin?.isAdmin, isTrue);
 
@@ -94,14 +107,14 @@ void main() {
     expect(regErr, isNull);
     expect(citizen!.isApproved, isFalse);
 
-    notifier.setVerification(citizen.uid, 'approved');
+    await notifier.setVerification(citizen.uid, 'approved');
     expect(notifier.state.firstWhere((u) => u.uid == citizen.uid).isApproved, isTrue);
 
-    notifier.issueStrike(citizen.uid, 'ISB-1', 'Fake photo 1');
-    notifier.issueStrike(citizen.uid, 'ISB-2', 'Fake photo 2');
+    await notifier.issueStrike(citizen.uid, 'ISB-1', 'Fake photo 1');
+    await notifier.issueStrike(citizen.uid, 'ISB-2', 'Fake photo 2');
     expect(notifier.state.firstWhere((u) => u.uid == citizen.uid).isBanned, isFalse);
 
-    final afterThird = notifier.issueStrike(citizen.uid, 'ISB-3', 'Fake photo 3');
+    final afterThird = await notifier.issueStrike(citizen.uid, 'ISB-3', 'Fake photo 3');
     expect(afterThird?.strikeCount, 3);
     expect(afterThird?.isBanned, isTrue);
 

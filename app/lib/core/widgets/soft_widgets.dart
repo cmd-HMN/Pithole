@@ -183,6 +183,16 @@ class StatusTimeline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (currentStatus.toLowerCase() == 'rejected') {
+      final err = Theme.of(context).colorScheme.error;
+      return Row(
+        children: [
+          Icon(Icons.cancel_outlined, color: err, size: 18),
+          const SizedBox(width: 6),
+          Text('Rejected (failed verification)', style: TextStyle(color: err, fontWeight: FontWeight.w700, fontSize: 12)),
+        ],
+      );
+    }
     final idx = steps.indexWhere((s) => s.toLowerCase() == currentStatus.toLowerCase());
     final activeIdx = idx < 0 ? 0 : idx;
     final primary = Theme.of(context).colorScheme.primary;
@@ -197,12 +207,12 @@ class StatusTimeline extends StatelessWidget {
                   Expanded(
                     child: Container(
                       height: 3,
-                      color: i == 0 ? Colors.transparent : (done ? primary : Colors.grey.shade400),
+                      color: i == 0 ? Colors.transparent : (done ? primary : Colors.grey.shade500),
                     ),
                   ),
                   CircleAvatar(
                     radius: 12,
-                    backgroundColor: done ? primary : Colors.grey.shade400,
+                    backgroundColor: done ? primary : Colors.grey.shade600,
                     child: Icon(done ? Icons.check : Icons.circle, size: 12, color: Colors.white),
                   ),
                   Expanded(
@@ -210,7 +220,7 @@ class StatusTimeline extends StatelessWidget {
                       height: 3,
                       color: i == steps.length - 1
                           ? Colors.transparent
-                          : (i < activeIdx ? primary : Colors.grey.shade400),
+                          : (i < activeIdx ? primary : Colors.grey.shade500),
                     ),
                   ),
                 ],
@@ -227,6 +237,32 @@ class StatusTimeline extends StatelessWidget {
           ),
         );
       }),
+    );
+  }
+}
+
+class OfflineBanner extends StatelessWidget {
+  const OfflineBanner({super.key, this.message = 'Live server offline — showing cached data.'});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFF92400E), // WCAG AA >= 7:1 with white text
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off_rounded, color: Colors.white, size: 16),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

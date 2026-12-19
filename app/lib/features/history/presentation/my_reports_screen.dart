@@ -19,7 +19,7 @@ class _MyReportsScreenState extends ConsumerState<MyReportsScreen> {
   Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider);
     final all = ref.watch(reportsProvider);
-    final mine = user == null ? all : all.where((r) => r.userId == user.uid).toList();
+    final mine = user == null ? const [] : all.where((r) => r.userId == user.uid).toList();
     final filtered = _statusFilter == 'All' ? mine : mine.where((r) => r.status == _statusFilter).toList();
 
     return Scaffold(
@@ -30,7 +30,7 @@ class _MyReportsScreenState extends ConsumerState<MyReportsScreen> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
-              children: ['All', 'Submitted', 'Analyzed', 'Assigned', 'Resolved']
+              children: ['All', 'Submitted', 'Analyzed', 'Assigned', 'Resolved', 'Rejected']
                   .map(
                     (s) => Padding(
                       padding: const EdgeInsets.only(right: 8),

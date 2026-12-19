@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/models/app_models.dart';
 import '../../../core/state/app_providers.dart';
+import '../../../core/utils/safe_launcher.dart';
 import '../../../core/widgets/fullscreen_image_viewer.dart';
 import '../../../core/widgets/soft_widgets.dart';
 
@@ -177,6 +177,38 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
           ),
           const Divider(height: 32),
           Text('Priority Score: ${r.priority.score.toStringAsFixed(1)} / 100', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          if (r.priority.breakdown.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: r.priority.breakdown.entries
+                  .map(
+                    (e) => Chip(
+                      label: Text('${e.key}: ${e.value.toStringAsFixed(1)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          if (r.detections.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('Detected Damage Classes', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: r.detections
+                  .map(
+                    (d) => Chip(
+                      label: Text('${d.damageClass} ${(d.confidence * 100).toStringAsFixed(0)}%', style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
           const SizedBox(height: 8),
           Text(r.priority.reasoning),
           const SizedBox(height: 16),
@@ -185,9 +217,7 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
               label: 'Watch Analyzed Video (RGB + Depth)',
               secondary: true,
               icon: Icons.play_circle_outline_rounded,
-              onPressed: () {
-                launchUrl(Uri.parse(api.resolveUrl(r.annotatedVideoUrl)), mode: LaunchMode.externalApplication);
-              },
+              onPressed: () => openExternalUrlSafely(context, api.resolveUrl(r.annotatedVideoUrl)),
             ),
             const SizedBox(height: 12),
           ],
@@ -198,8 +228,8 @@ class _AnalysisResultScreenState extends ConsumerState<AnalysisResultScreen> {
             onPressed: () {
               final pdfUrl = (r.reportPdfUrl != null && r.reportPdfUrl!.isNotEmpty)
                   ? api.resolveUrl(r.reportPdfUrl)
-                  : '${api.baseUrl}/artifacts/${r.id}/pdf?road_type=${Uri.encodeComponent(r.roadType)}&severity=${r.severity.label}&priority_score=${r.priority.score}&area_pct=${r.areaPercent}&depth_score=${r.depthScore}';
-              launchUrl(Uri.parse(pdfUrl), mode: LaunchMode.externalApplication);
+                  : '${api.baseUrl}/artifacts/${r.id}/pdf?road_type=${Uri.encodeComponent(r.roadType)}&severity=${r.severity.label}&priority_score=${r.priority.score}&area_pct=${r.areaPercent}&depth_score=${r.depthScore}&lat=${r.latitude}&lon=${r.longitude}';
+              openExternalUrlSafely(context, pdfUrl);
             },
           ),
           const SizedBox(height: 12),
