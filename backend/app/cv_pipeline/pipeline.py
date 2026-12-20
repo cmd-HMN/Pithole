@@ -20,6 +20,7 @@ from ultralytics import SAM, YOLO
 from .preprocessing import cap_max_dimension, load_image_rgb_exif_safe
 from .render import compute_surface_residual_depth, render_annotated_overlay, render_depth_heatmap
 from .severity import SeverityResult, compute_mask_ring_depth_score, compute_severity, load_severity_config
+from .weights import ensure_all_weights
 
 logger = logging.getLogger(__name__)
 TARGET_CLASS_NAMES = {"D00", "D10", "D20", "D40"}
@@ -142,6 +143,7 @@ class RoadDamageCVPipeline:
         self.conf_threshold = conf_threshold
         self.severity_cfg = load_severity_config(severity_config_path)
 
+        detector_weights, sam_weights = ensure_all_weights(detector_weights, sam_weights)
         self.detector = YOLO(str(detector_weights))
         self.sam = SAM(str(sam_weights))
         self.depth_processor = AutoImageProcessor.from_pretrained(depth_model_id)

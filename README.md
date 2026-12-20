@@ -55,8 +55,7 @@ Key capabilities:
 git clone https://github.com/cmd-HMN/Pithole.git
 cd Pithole
 uv sync
-cp .env.example .env
-cd app && flutter pub get && cd ..
+uv run python setup.py
 ```
 
 **Windows (PowerShell):**
@@ -65,11 +64,10 @@ cd app && flutter pub get && cd ..
 git clone https://github.com/cmd-HMN/Pithole.git
 cd Pithole
 uv sync
-Copy-Item .env.example .env
-cd app; flutter pub get; cd ..
+uv run python setup.py
 ```
 
-> **Note:** Datasets (`data/`), model weights (`*.pt`, `*.pth`, `*.onnx`, `*.safetensors`), runtime SQLite storage (`data/live_store/`), and secrets (`.env`, Firebase keys) are gitignored and never committed.
+> **Note:** `setup.py` automatically creates `.env` (from `.env.example`), prepares `runs/` & `data/live_store/`, syncs Python deps (`uv sync`), downloads `yolo12s_RDD2022_best.pt`, `mobile_sam.pt`, and the `Depth-Anything-V2-Small-hf` cache, installs Flutter packages (`flutter pub get`), and checks `ffmpeg`. Even if skipped, the FastAPI backend also auto-downloads missing weights on first startup. Datasets (`data/`), model weights (`*.pt`, `*.pth`, `*.onnx`, `*.safetensors`), runtime SQLite storage (`data/live_store/`), and secrets (`.env`, Firebase keys) are gitignored and never committed.
 
 ## Quick Start
 

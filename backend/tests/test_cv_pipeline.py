@@ -131,3 +131,32 @@ def test_fit_preserve_aspect_letterboxes_portrait_frame():
     # Left border must be black letterbox padding, center must be image content.
     assert out[180, 0].tolist() == [0, 0, 0]
     assert out[180, 320].tolist() == [200, 200, 200]
+
+
+def test_ensure_weights_skips_when_present_and_downloads_when_missing(tmp_path, monkeypatch):
+    from backend.app.cv_pipeline import weights as wmod
+
+    det = tmp_path / "yolo12s_RDD2022_best.pt"
+    sam = tmp_path / "mobile_sam.pt"
+    det.write_bytes(b"fake-det")
+    sam.write_bytes(b"fake-sam")
+
+    called = {"hf": 0, "sam": 0}
+    monkeypatch.setattr(wmod, "hf_hub_download", lambda **kw: called.__setitem__("hf", called["hf"] + 1))
+
+    # Present -> zero downloads triggered
+    out_det, out_sam = wmod.ensure_all_weights(det, sam)
+    assert out_det == det and out_sam == sam
+    assert called["hf"] == 0
+
+    # Missing -> downloads into destination
+    det.unlink()
+    def _fake_hf(repo_id, filename, local_dir):
+        p = tmp_path / filename
+        p.write_bytes(b"downloaded-det")
+        called["hf"] += 1
+        return str(p)
+
+    monkeypatch.setattr(wmod, "hf_hub_download", _fake_hf)
+    out_det2 = wmod.ensure_detector_weights(det)
+    assert out_det2.exists() and called["hf"] == 1
