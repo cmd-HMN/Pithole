@@ -69,6 +69,7 @@ final reduceTransparencyProvider =
 
 final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
 final connectionStatusProvider = StateProvider<LiveConnectionState>((ref) => LiveConnectionState.connecting);
+final sessionRevokedNoticeProvider = StateProvider<String?>((ref) => null);
 
 Uint8List? _safeBase64Decode(String? b64) {
   if (b64 == null || b64.isEmpty) return null;
@@ -644,6 +645,18 @@ final liveSocketProvider = Provider<LiveSocketClient>((ref) {
       if (type == 'snapshot' || type == 'tickets') {
         final list = (msg['tickets'] as List?)?.whereType<Map<String, dynamic>>().toList();
         if (list != null) ref.read(supportTicketsProvider.notifier).applyRemote(list);
+      }
+      if (type == 'session_revoked') {
+        final revokedUid = (msg['uid'] ?? '').toString();
+        final activeToken = (msg['activeToken'] ?? '').toString();
+        final currentUid = ref.read(currentUserIdProvider);
+        if (currentUid != null && currentUid == revokedUid && api.sessionToken != activeToken) {
+          api.sessionToken = null;
+          ref.read(sessionRevokedNoticeProvider.notifier).state = activeToken.isNotEmpty
+              ? 'You were signed out because your account was logged in on another device.'
+              : 'Your session ended because you signed out on another device.';
+          ref.read(currentUserIdProvider.notifier).state = null;
+        }
       }
     },
   );

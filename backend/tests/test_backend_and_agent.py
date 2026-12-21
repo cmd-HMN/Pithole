@@ -373,3 +373,17 @@ def test_points_confirmations_leaderboard_and_support_appeals(tmp_path, monkeypa
     assert len(store.list_reports()) == 1
     ban_res = client.patch("/live/accounts/cit-1", json={"isBanned": True}, headers={"X-Session-Token": admin_tok})
     assert ban_res.status_code == 200 and len(store.list_reports()) == 0
+
+    # Single-device session: second login revokes first device token; logout revokes active token
+    login1 = client.post("/live/auth/login", json={"email": "sara@test.com", "password": "password123"})
+    assert login1.status_code == 200
+    tok1 = login1.json()["token"]
+    login2 = client.post("/live/auth/login", json={"email": "sara@test.com", "password": "password123"})
+    assert login2.status_code == 200
+    tok2 = login2.json()["token"]
+    assert tok1 != tok2
+    assert store.get_session(tok1) is None
+    assert store.get_session(tok2) is not None
+    # Logout revokes active session
+    lo = client.post("/live/auth/logout", headers={"X-Session-Token": tok2})
+    assert lo.status_code == 200 and store.get_session(tok2) is None

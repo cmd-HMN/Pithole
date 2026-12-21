@@ -147,6 +147,16 @@ async def _broadcast_live(topic: str) -> None:
             _ws_clients.discard(dead)
 
 
+async def _broadcast_session_revoked(uid: str, active_token: str = "") -> None:
+    if not _ws_clients or not uid:
+        return
+    payload = {"type": "session_revoked", "uid": uid, "activeToken": active_token}
+    results = await asyncio.gather(*(_send_ws_safe(ws, payload) for ws in list(_ws_clients)), return_exceptions=True)
+    for dead in results:
+        if isinstance(dead, WebSocket):
+            _ws_clients.discard(dead)
+
+
 @app.websocket("/ws/live")
 async def live_websocket(websocket: WebSocket) -> None:
     await websocket.accept()
@@ -629,14 +639,23 @@ async def live_login(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password.")
     if raw.get("isBanned"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account has been suspended due to repeated fake reports.")
-    token = await asyncio.to_thread(_live_store.create_session, str(raw["uid"]), str(raw.get("role", "citizen")))
+    uid = str(raw["uid"])
+    # Single-device session: revoke all older sessions for this user before issuing a new token.
+    await asyncio.to_thread(_live_store.delete_sessions_for_user, uid)
+    token = await asyncio.to_thread(_live_store.create_session, uid, str(raw.get("role", "citizen")))
+    await _broadcast_session_revoked(uid, active_token=token)
     return {"token": token, "user": sanitize_account(raw, include_cnic=False)}
 
 
 @app.post("/live/auth/logout")
 async def live_logout(x_session_token: str | None = Header(default=None)) -> dict[str, bool]:
     if x_session_token:
+        sess = await asyncio.to_thread(_live_store.get_session, x_session_token)
         await asyncio.to_thread(_live_store.delete_session, x_session_token)
+        if sess and sess.get("uid"):
+            uid = str(sess["uid"])
+            await asyncio.to_thread(_live_store.delete_sessions_for_user, uid)
+            await _broadcast_session_revoked(uid, active_token="")
     return {"ok": True}
 
 

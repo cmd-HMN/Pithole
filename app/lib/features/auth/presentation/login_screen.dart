@@ -78,6 +78,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    ref.read(sessionRevokedNoticeProvider.notifier).state = null;
     setState(() {
       _loading = true;
       _error = null;
@@ -153,6 +154,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final revokedNotice = ref.watch(sessionRevokedNoticeProvider);
     final dobLabel = _dob == null
         ? 'Select Date of Birth'
         : '${_dob!.year}-${_dob!.month.toString().padLeft(2, '0')}-${_dob!.day.toString().padLeft(2, '0')}';
@@ -370,6 +372,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               icon: const Icon(Icons.badge_outlined, size: 20),
                               label: const Text('Upload CNIC Photo (Required for Approval)'),
                             ),
+                        ],
+                        if (revokedNotice != null) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: cs.errorContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.devices_other_rounded, size: 18, color: cs.onErrorContainer),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    revokedNotice,
+                                    style: TextStyle(color: cs.onErrorContainer, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                         if (_error != null) ...[
                           const SizedBox(height: 12),
