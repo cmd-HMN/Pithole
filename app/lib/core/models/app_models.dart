@@ -320,6 +320,32 @@ class LeaderboardEntry {
       );
 }
 
+class SupportMessage {
+  const SupportMessage({
+    required this.id,
+    required this.sender,
+    required this.senderName,
+    required this.text,
+    required this.sentAt,
+  });
+
+  final String id;
+  final String sender; // 'citizen' | 'admin'
+  final String senderName;
+  final String text;
+  final DateTime sentAt;
+
+  bool get isAdmin => sender == 'admin';
+
+  factory SupportMessage.fromMap(Map<String, dynamic> m) => SupportMessage(
+        id: (m['id'] ?? '').toString(),
+        sender: (m['sender'] ?? 'citizen').toString(),
+        senderName: (m['senderName'] ?? '').toString(),
+        text: (m['text'] ?? '').toString(),
+        sentAt: DateTime.tryParse((m['sentAt'] ?? '').toString()) ?? DateTime.now(),
+      );
+}
+
 class SupportTicket {
   const SupportTicket({
     required this.id,
@@ -333,6 +359,7 @@ class SupportTicket {
     this.accountName = '',
     this.accountIsBanned = false,
     this.accountStrikeCount = 0,
+    this.messages = const [],
   });
 
   final String id;
@@ -346,22 +373,49 @@ class SupportTicket {
   final String accountName;
   final bool accountIsBanned;
   final int accountStrikeCount;
+  final List<SupportMessage> messages;
 
-  factory SupportTicket.fromMap(Map<String, dynamic> m) => SupportTicket(
-        id: (m['id'] ?? '').toString(),
-        email: (m['email'] ?? '').toString(),
-        category: (m['category'] ?? 'other').toString(),
-        message: (m['message'] ?? '').toString(),
-        status: (m['status'] ?? 'open').toString(),
-        createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
-        adminReply: (m['adminReply'] ?? '').toString(),
-        accountUid: m['accountUid']?.toString(),
-        accountName: (m['accountName'] ?? '').toString(),
-        accountIsBanned: (m['accountIsBanned'] as bool?) ?? false,
-        accountStrikeCount: ((m['accountStrikeCount'] as num?) ?? 0).toInt(),
-      );
+  factory SupportTicket.fromMap(Map<String, dynamic> m) {
+    final rawMsgs = ((m['messages'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(SupportMessage.fromMap)
+        .toList();
+    final created = DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now();
+    final initialMsg = (m['message'] ?? '').toString();
+    final msgs = rawMsgs.isNotEmpty
+        ? rawMsgs
+        : [
+            SupportMessage(
+              id: 'init-${m['id']}',
+              sender: 'citizen',
+              senderName: (m['accountName'] ?? m['email'] ?? 'Citizen').toString(),
+              text: initialMsg,
+              sentAt: created,
+            ),
+          ];
+    return SupportTicket(
+      id: (m['id'] ?? '').toString(),
+      email: (m['email'] ?? '').toString(),
+      category: (m['category'] ?? 'other').toString(),
+      message: initialMsg,
+      status: (m['status'] ?? 'open').toString(),
+      createdAt: created,
+      adminReply: (m['adminReply'] ?? '').toString(),
+      accountUid: m['accountUid']?.toString(),
+      accountName: (m['accountName'] ?? '').toString(),
+      accountIsBanned: (m['accountIsBanned'] as bool?) ?? false,
+      accountStrikeCount: ((m['accountStrikeCount'] as num?) ?? 0).toInt(),
+      messages: msgs,
+    );
+  }
 
-  SupportTicket copyWith({String? status, String? adminReply, bool? accountIsBanned}) => SupportTicket(
+  SupportTicket copyWith({
+    String? status,
+    String? adminReply,
+    bool? accountIsBanned,
+    List<SupportMessage>? messages,
+  }) =>
+      SupportTicket(
         id: id,
         email: email,
         category: category,
@@ -373,5 +427,6 @@ class SupportTicket {
         accountName: accountName,
         accountIsBanned: accountIsBanned ?? this.accountIsBanned,
         accountStrikeCount: accountStrikeCount,
+        messages: messages ?? this.messages,
       );
 }

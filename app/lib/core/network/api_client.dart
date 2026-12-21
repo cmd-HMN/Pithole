@@ -337,6 +337,38 @@ class ApiClient {
     }
   }
 
+  Future<List<Map<String, dynamic>>> fetchSupportTicketsByEmail(String email) async {
+    try {
+      final res = await dio.get<Map<String, dynamic>>(
+        '/live/support/tickets/by-email',
+        queryParameters: {'email': email.trim()},
+      );
+      final list = (res.data?['tickets'] as List?) ?? const [];
+      return list.whereType<Map<String, dynamic>>().toList();
+    } on DioException catch (e) {
+      throw _mapDioError(e, 'Could not load support chats.');
+    }
+  }
+
+  Future<Map<String, dynamic>> sendSupportMessage(
+    String ticketId,
+    String text, {
+    String? email,
+  }) async {
+    try {
+      final res = await dio.post<Map<String, dynamic>>(
+        '/live/support/tickets/$ticketId/messages',
+        data: {
+          'text': text.trim(),
+          if (email != null && email.isNotEmpty) 'email': email.trim(),
+        },
+      );
+      return res.data ?? <String, dynamic>{};
+    } on DioException catch (e) {
+      throw _mapDioError(e, 'Could not send message.');
+    }
+  }
+
   Future<void> patchSupportTicket(
     String ticketId, {
     String? status,

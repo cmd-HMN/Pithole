@@ -309,8 +309,13 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                         onToggleBan: () {
                           final nextBan = !u.isBanned;
                           _runAccountAction(
-                            () => ref.read(accountsProvider.notifier).setBanned(u.uid, nextBan),
-                            nextBan ? '${u.name} banned.' : '${u.name} unbanned.',
+                            () async {
+                              await ref.read(accountsProvider.notifier).setBanned(u.uid, nextBan);
+                              if (nextBan) {
+                                await ref.read(reportsProvider.notifier).syncFromBackend();
+                              }
+                            },
+                            nextBan ? '${u.name} banned and all their reports removed.' : '${u.name} unbanned.',
                           );
                         },
                         ),

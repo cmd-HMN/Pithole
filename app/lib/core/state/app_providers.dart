@@ -450,11 +450,27 @@ class SupportTicketsNotifier extends StateNotifier<List<SupportTicket>> {
 
   final ApiClient _api;
 
+  void applyRemote(List<Map<String, dynamic>> raw) {
+    if (!mounted) return;
+    state = raw.map(SupportTicket.fromMap).where((t) => t.id.isNotEmpty).toList();
+  }
+
   Future<void> syncFromBackend() async {
     final raw = await _api.fetchSupportTickets();
     if (raw != null && mounted) {
-      state = raw.map(SupportTicket.fromMap).toList();
+      applyRemote(raw);
     }
+  }
+
+  Future<SupportTicket> sendMessage(String ticketId, String text, {String? email}) async {
+    final raw = await _api.sendSupportMessage(ticketId, text, email: email);
+    final updated = SupportTicket.fromMap(raw);
+    state = [
+      for (final t in state)
+        if (t.id == ticketId) updated else t,
+      if (!state.any((t) => t.id == ticketId)) updated,
+    ];
+    return updated;
   }
 
   Future<void> resolveTicket(
@@ -624,6 +640,10 @@ final liveSocketProvider = Provider<LiveSocketClient>((ref) {
       if (type == 'snapshot' || type == 'notifications') {
         final list = (msg['notifications'] as List?)?.whereType<Map<String, dynamic>>().toList();
         if (list != null) ref.read(appNotificationsProvider.notifier).applyRemote(list);
+      }
+      if (type == 'snapshot' || type == 'tickets') {
+        final list = (msg['tickets'] as List?)?.whereType<Map<String, dynamic>>().toList();
+        if (list != null) ref.read(supportTicketsProvider.notifier).applyRemote(list);
       }
     },
   );

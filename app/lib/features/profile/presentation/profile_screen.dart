@@ -11,6 +11,7 @@ import '../../../core/widgets/fullscreen_image_viewer.dart';
 import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/notification_bell.dart';
 import '../../../core/widgets/soft_widgets.dart';
+import '../../auth/presentation/help_center_sheet.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -548,6 +549,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     subtitle: const Text('Verification, CNIC & account standing'),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => _openAccountOptions(user),
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.support_agent_rounded),
+                    title: const Text('Help Center & Live Chat', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: const Text('Chat live with municipal support or submit an appeal'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => showHelpCenterSheet(context, ref, initialEmail: user.email),
                   ),
                   const Divider(height: 1),
                 ],

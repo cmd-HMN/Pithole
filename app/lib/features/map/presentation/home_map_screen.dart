@@ -26,7 +26,8 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
   Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider);
     final offline = ref.watch(connectionStatusProvider) == LiveConnectionState.offline;
-    final legitReports = ref.watch(reportsProvider).where((r) => r.isLegit).toList();
+    final bannedIds = ref.watch(accountsProvider).where((u) => u.isBanned).map((u) => u.uid).toSet();
+    final legitReports = ref.watch(reportsProvider).where((r) => r.isLegit && !bannedIds.contains(r.userId)).toList();
     final filtered = _severityFilter == 'All'
         ? legitReports
         : legitReports.where((r) => r.severity.label.toLowerCase() == _severityFilter.toLowerCase()).toList();
@@ -145,30 +146,34 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
   void _showPreviewSheet(BuildContext context, DamageReport r) {
     showModalBottomSheet<void>(
       context: context,
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(r.id, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                SeverityBadge(label: r.severity.label),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text('Road: ${r.roadType}  •  Status: ${r.status}  •  Priority: ${r.priority.score.toStringAsFixed(1)}/100'),
-            const SizedBox(height: 16),
-            SoftButton(
-              label: 'Open Report Detail',
-              onPressed: () {
-                Navigator.pop(context);
-                context.push('/report/${r.id}');
-              },
-            ),
-          ],
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(r.id, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                  SeverityBadge(label: r.severity.label),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text('Road: ${r.roadType}  •  Status: ${r.status}  •  Priority: ${r.priority.score.toStringAsFixed(1)}/100'),
+              const SizedBox(height: 16),
+              SoftButton(
+                label: 'Open Report Detail',
+                onPressed: () {
+                  Navigator.pop(context);
+                  context.push('/report/${r.id}');
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );

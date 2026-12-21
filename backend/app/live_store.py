@@ -232,6 +232,15 @@ class LiveStore:
             conn.execute("UPDATE reports SET data_json = ? WHERE id = ?", (json.dumps(rec), report_id))
             return rec, True
 
+    def delete_reports_for_user(self, uid: str) -> int:
+        """Delete all reports submitted by a banned user."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT id, data_json FROM reports").fetchall()
+            to_delete = [rid for rid, raw in rows if str(json.loads(raw).get("userId", "")) == uid]
+            for rid in to_delete:
+                conn.execute("DELETE FROM reports WHERE id = ?", (rid,))
+            return len(to_delete)
+
     # --- Accounts ---
     def list_accounts(self, *, include_cnic: bool = False) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -307,6 +316,15 @@ class LiveStore:
             rows = conn.execute("SELECT data_json FROM support_tickets ORDER BY seq DESC").fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def get_support_ticket(self, ticket_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT data_json FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def list_support_tickets_by_email(self, email: str) -> list[dict[str, Any]]:
+        normalized = email.strip().lower()
+        return [t for t in self.list_support_tickets() if str(t.get("email", "")).strip().lower() == normalized]
+
     def create_support_ticket(self, record: dict[str, Any]) -> dict[str, Any]:
         tid = _validate_safe_id(str(record["id"]), "ticket_id")
         with self._lock, self._connect() as conn:
@@ -323,9 +341,29 @@ class LiveStore:
             if not row:
                 return None
             rec = json.loads(row[0])
-            for key in ("status", "adminReply", "resolvedAt"):
+            for key in ("status", "adminReply", "resolvedAt", "messages"):
                 if key in updates:
                     rec[key] = updates[key]
+            conn.execute("UPDATE support_tickets SET data_json = ? WHERE id = ?", (json.dumps(rec), ticket_id))
+            return rec
+
+    def append_support_message(
+        self,
+        ticket_id: str,
+        message: dict[str, Any],
+        *,
+        reopen: bool = False,
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT data_json FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
+            if not row:
+                return None
+            rec = json.loads(row[0])
+            msgs = list(rec.get("messages") or [])
+            msgs.append(message)
+            rec["messages"] = msgs
+            if reopen and rec.get("status") != "open":
+                rec["status"] = "open"
             conn.execute("UPDATE support_tickets SET data_json = ? WHERE id = ?", (json.dumps(rec), ticket_id))
             return rec
 

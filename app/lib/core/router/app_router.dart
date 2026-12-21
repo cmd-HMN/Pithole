@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/admin/presentation/admin_dashboard_screen.dart';
 import '../../features/admin/presentation/admin_report_detail_screen.dart';
+import '../../features/admin/presentation/admin_support_screen.dart';
 import '../../features/admin/presentation/admin_users_screen.dart';
 import '../../features/analysis/presentation/analysis_result_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
@@ -95,6 +96,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         routes: [
           GoRoute(path: '/admin', builder: (_, __) => const AdminDashboardScreen()),
           GoRoute(path: '/admin/users', builder: (_, __) => const AdminUsersScreen()),
+          GoRoute(path: '/admin/support', builder: (_, __) => const AdminSupportScreen()),
           GoRoute(path: '/admin/profile', builder: (_, __) => const ProfileScreen()),
         ],
       ),
@@ -148,7 +150,9 @@ class _AdminShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final idx = location.contains('/users') ? 1 : (location.contains('/profile') ? 2 : 0);
+    final idx = location.contains('/users')
+        ? 1
+        : (location.contains('/support') ? 2 : (location.contains('/profile') ? 3 : 0));
     return PopupNotificationHost(
       child: GlassAmbientBackground(
         child: Scaffold(
@@ -159,12 +163,14 @@ class _AdminShell extends StatelessWidget {
             currentIndex: idx,
             onTap: (i) => context.go(switch (i) {
               1 => '/admin/users',
-              2 => '/admin/profile',
+              2 => '/admin/support',
+              3 => '/admin/profile',
               _ => '/admin',
             }),
             items: const [
               GlassNavItem(icon: Icons.dashboard_outlined, selectedIcon: Icons.dashboard_rounded, label: 'Queue'),
               GlassNavItem(icon: Icons.people_outline_rounded, selectedIcon: Icons.people_rounded, label: 'Users'),
+              GlassNavItem(icon: Icons.support_agent_outlined, selectedIcon: Icons.support_agent_rounded, label: 'Support'),
               GlassNavItem(icon: Icons.person_outline_rounded, selectedIcon: Icons.person_rounded, label: 'Profile'),
             ],
           ),

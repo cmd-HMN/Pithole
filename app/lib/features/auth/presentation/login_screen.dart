@@ -379,27 +379,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           isLoading: _loading,
                           onPressed: _submit,
                         ),
-                        const SizedBox(height: 14),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Flexible(
-                              child: TextButton(
-                                style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                                onPressed: () => setState(() {
-                                  _isSignup = !_isSignup;
-                                  _error = null;
-                                }),
-                                child: Text(_isSignup ? 'Have an account? Sign In' : "Don't have an account? Sign Up"),
-                              ),
+                        const SizedBox(height: 12),
+                        Center(
+                          child: TextButton(
+                            onPressed: () => setState(() {
+                              _isSignup = !_isSignup;
+                              _error = null;
+                            }),
+                            child: Text(
+                              _isSignup ? 'Already have an account? Sign In' : "Don't have an account? Sign Up",
+                              maxLines: 1,
+                              softWrap: false,
                             ),
-                            TextButton.icon(
-                              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)),
-                              onPressed: () => showHelpCenterSheet(context, ref, initialEmail: _emailCtrl.text.trim()),
-                              icon: const Icon(Icons.help_outline_rounded, size: 18),
-                              label: const Text('Help Center'),
-                            ),
-                          ],
+                          ),
+                        ),
+                        Center(
+                          child: TextButton.icon(
+                            onPressed: () => showHelpCenterSheet(context, ref, initialEmail: _emailCtrl.text.trim()),
+                            icon: const Icon(Icons.help_outline_rounded, size: 18),
+                            label: const Text('Help Center & Account Appeals'),
+                          ),
                         ),
                       ],
                     ),

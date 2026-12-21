@@ -139,6 +139,8 @@ async def _broadcast_live(topic: str) -> None:
         payload["accounts"] = await asyncio.to_thread(_live_store.list_accounts, include_cnic=False)
     elif topic == "notifications":
         payload["notifications"] = await asyncio.to_thread(_live_store.list_notifications)
+    elif topic == "tickets":
+        payload["tickets"] = await asyncio.to_thread(_live_store.list_support_tickets)
     results = await asyncio.gather(*(_send_ws_safe(ws, payload) for ws in list(_ws_clients)), return_exceptions=True)
     for dead in results:
         if isinstance(dead, WebSocket):
@@ -150,10 +152,11 @@ async def live_websocket(websocket: WebSocket) -> None:
     await websocket.accept()
     _ws_clients.add(websocket)
     try:
-        reports, accounts, notifications = await asyncio.gather(
+        reports, accounts, notifications, tickets = await asyncio.gather(
             asyncio.to_thread(_live_store.list_reports),
             asyncio.to_thread(_live_store.list_accounts, include_cnic=False),
             asyncio.to_thread(_live_store.list_notifications),
+            asyncio.to_thread(_live_store.list_support_tickets),
         )
         await asyncio.wait_for(
             websocket.send_json(
@@ -162,6 +165,7 @@ async def live_websocket(websocket: WebSocket) -> None:
                     "reports": reports,
                     "accounts": accounts,
                     "notifications": notifications,
+                    "tickets": tickets,
                 }
             ),
             timeout=5.0,
@@ -772,6 +776,15 @@ async def create_support_ticket(payload: dict[str, Any] = Body(...)) -> dict[str
         "accountName": str(matched.get("name", "")) if matched else "",
         "accountIsBanned": bool(matched.get("isBanned", False)) if matched else False,
         "accountStrikeCount": len(matched.get("strikes") or []) if matched else 0,
+        "messages": [
+            {
+                "id": f"msg-{uuid.uuid4().hex[:8]}",
+                "sender": "citizen",
+                "senderName": str(matched.get("name", "")) if matched else email,
+                "text": message,
+                "sentAt": now_iso,
+            }
+        ],
     }
     await asyncio.to_thread(_live_store.create_support_ticket, ticket)
     await asyncio.to_thread(
@@ -785,13 +798,96 @@ async def create_support_ticket(payload: dict[str, Any] = Body(...)) -> dict[str
             "createdAt": now_iso,
             "isRead": False,
             "requiresPopup": False,
-            "actionRoute": "/admin/users",
-            "actionLabel": "Review Appeals",
+            "actionRoute": "/admin/support",
+            "actionLabel": "Open Support",
         },
     )
     await _broadcast_live("tickets")
     await _broadcast_live("notifications")
     return ticket
+
+
+@app.get("/live/support/tickets/by-email")
+async def list_support_tickets_by_email(email: str) -> dict[str, Any]:
+    """Allow logged-out/suspended citizens to check their own support & appeal chat threads."""
+    normalized = email.strip().lower()
+    if "@" not in normalized:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Valid email required.")
+    return {"tickets": await asyncio.to_thread(_live_store.list_support_tickets_by_email, normalized)}
+
+
+@app.post("/live/support/tickets/{ticket_id}/messages")
+async def post_support_ticket_message(
+    ticket_id: str,
+    payload: dict[str, Any] = Body(...),
+    x_session_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Live chat reply on a support ticket from either Admin or the Citizen who opened it."""
+    text = str(payload.get("text", "")).strip()
+    if not text or len(text) > 2000:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Message must be 1 to 2000 characters.")
+    ticket = await asyncio.to_thread(_live_store.get_support_ticket, ticket_id)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Support ticket not found.")
+
+    session = await asyncio.to_thread(_live_store.get_session, x_session_token) if x_session_token else None
+    is_admin = bool(session and session.get("role") == "admin")
+    if is_admin:
+        sender = "admin"
+        sender_name = "Municipal Support"
+    else:
+        # Verify citizen owns this ticket either by logged-in session UID or matching email.
+        claimed_email = str(payload.get("email", "")).strip().lower()
+        ticket_email = str(ticket.get("email", "")).strip().lower()
+        owns_by_session = bool(session and ticket.get("accountUid") and session.get("uid") == ticket.get("accountUid"))
+        owns_by_email = bool(claimed_email and claimed_email == ticket_email)
+        if not (owns_by_session or owns_by_email):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to reply to this ticket.")
+        sender = "citizen"
+        sender_name = str(ticket.get("accountName") or ticket_email)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    msg = {
+        "id": f"msg-{uuid.uuid4().hex[:8]}",
+        "sender": sender,
+        "senderName": sender_name,
+        "text": text,
+        "sentAt": now_iso,
+    }
+    updated = await asyncio.to_thread(_live_store.append_support_message, ticket_id, msg, reopen=(sender == "citizen"))
+    if sender == "admin" and ticket.get("accountUid"):
+        await asyncio.to_thread(
+            _live_store.create_notification,
+            {
+                "id": f"ntf-chat-{msg['id']}",
+                "userId": str(ticket["accountUid"]),
+                "title": f"Support Reply ({ticket_id})",
+                "body": text[:120],
+                "type": "approved",
+                "createdAt": now_iso,
+                "isRead": False,
+                "requiresPopup": False,
+            },
+        )
+    elif sender == "citizen":
+        await asyncio.to_thread(
+            _live_store.create_notification,
+            {
+                "id": f"ntf-chat-{msg['id']}",
+                "userId": "admin-default",
+                "title": f"Support Chat ({ticket_id})",
+                "body": f"{sender_name}: {text[:100]}",
+                "type": "new_signup",
+                "createdAt": now_iso,
+                "isRead": False,
+                "requiresPopup": False,
+                "actionRoute": "/admin/support",
+                "actionLabel": "Reply",
+            },
+        )
+    await _broadcast_live("tickets")
+    await _broadcast_live("notifications")
+    return updated or ticket
 
 
 @app.get("/live/support/tickets")
@@ -870,6 +966,10 @@ async def patch_live_account(
     rec = await asyncio.to_thread(_live_store.patch_account, uid, filtered)
     if not rec:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    if filtered.get("isBanned") is True:
+        removed = await asyncio.to_thread(_live_store.delete_reports_for_user, uid)
+        if removed > 0:
+            await _broadcast_live("reports")
     await _broadcast_live("accounts")
     return rec
 

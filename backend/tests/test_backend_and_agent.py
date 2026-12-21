@@ -353,3 +353,23 @@ def test_points_confirmations_leaderboard_and_support_appeals(tmp_path, monkeypa
     assert res.status_code == 200 and res.json()["status"] == "resolved"
     sara = store.get_account_raw("cit-2")
     assert sara is not None and sara["isBanned"] is False and len(sara["strikes"]) == 0
+
+    # Live chat reply from Admin + Citizen lookup by email + Citizen follow-up reply
+    m_admin = client.post(
+        f"/live/support/tickets/{tid}/messages",
+        json={"text": "Hi Sara, your account is reinstated."},
+        headers={"X-Session-Token": admin_tok},
+    )
+    assert m_admin.status_code == 200 and len(m_admin.json()["messages"]) == 2
+    by_email = client.get("/live/support/tickets/by-email", params={"email": "sara@test.com"})
+    assert by_email.status_code == 200 and len(by_email.json()["tickets"]) == 1
+    m_cit = client.post(
+        f"/live/support/tickets/{tid}/messages",
+        json={"text": "Thank you!", "email": "sara@test.com"},
+    )
+    assert m_cit.status_code == 200 and len(m_cit.json()["messages"]) == 3
+
+    # Banning cit-1 automatically deletes all of cit-1's reports
+    assert len(store.list_reports()) == 1
+    ban_res = client.patch("/live/accounts/cit-1", json={"isBanned": True}, headers={"X-Session-Token": admin_tok})
+    assert ban_res.status_code == 200 and len(store.list_reports()) == 0
