@@ -27,7 +27,10 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
     final user = ref.watch(currentUserProvider);
     final offline = ref.watch(connectionStatusProvider) == LiveConnectionState.offline;
     final bannedIds = ref.watch(accountsProvider).where((u) => u.isBanned).map((u) => u.uid).toSet();
-    final legitReports = ref.watch(reportsProvider).where((r) => r.isLegit && !bannedIds.contains(r.userId)).toList();
+    final legitReports = ref
+        .watch(reportsProvider)
+        .where((r) => r.isLegit && r.status.toLowerCase() != 'resolved' && !bannedIds.contains(r.userId))
+        .toList();
     final filtered = _severityFilter == 'All'
         ? legitReports
         : legitReports.where((r) => r.severity.label.toLowerCase() == _severityFilter.toLowerCase()).toList();

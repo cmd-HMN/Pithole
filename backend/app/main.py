@@ -129,12 +129,21 @@ async def _send_ws_safe(ws: WebSocket, payload: dict[str, Any]) -> WebSocket | N
         return ws
 
 
+def _list_active_reports_excluding_banned() -> list[dict[str, Any]]:
+    accounts = _live_store.list_accounts(include_cnic=False)
+    banned_uids = {str(a.get("uid", "")) for a in accounts if a.get("isBanned")}
+    reports = _live_store.list_reports()
+    if not banned_uids:
+        return reports
+    return [r for r in reports if str(r.get("userId", "")) not in banned_uids]
+
+
 async def _broadcast_live(topic: str) -> None:
     if not _ws_clients:
         return
     payload: dict[str, Any] = {"type": topic}
     if topic == "reports":
-        payload["reports"] = await asyncio.to_thread(_live_store.list_reports)
+        payload["reports"] = await asyncio.to_thread(_list_active_reports_excluding_banned)
     elif topic == "accounts":
         payload["accounts"] = await asyncio.to_thread(_live_store.list_accounts, include_cnic=False)
     elif topic == "notifications":
@@ -163,7 +172,7 @@ async def live_websocket(websocket: WebSocket) -> None:
     _ws_clients.add(websocket)
     try:
         reports, accounts, notifications, tickets = await asyncio.gather(
-            asyncio.to_thread(_live_store.list_reports),
+            asyncio.to_thread(_list_active_reports_excluding_banned),
             asyncio.to_thread(_live_store.list_accounts, include_cnic=False),
             asyncio.to_thread(_live_store.list_notifications),
             asyncio.to_thread(_live_store.list_support_tickets),
@@ -661,7 +670,7 @@ async def live_logout(x_session_token: str | None = Header(default=None)) -> dic
 
 @app.get("/live/reports")
 async def list_live_reports() -> dict[str, Any]:
-    return {"reports": await asyncio.to_thread(_live_store.list_reports)}
+    return {"reports": await asyncio.to_thread(_list_active_reports_excluding_banned)}
 
 
 def _civic_rank(points: int) -> str:
