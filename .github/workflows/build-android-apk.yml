@@ -33,6 +33,36 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Google Maven Central mirror (avoids HTTP 429 rate limits)
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          gradle.settingsEvaluated { settings ->
+              settings.pluginManagement.repositories.all { repo ->
+                  if (repo instanceof MavenArtifactRepository && repo.url.toString().contains("repo.maven.apache.org")) {
+                      repo.url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+              }
+              settings.pluginManagement.repositories.maven {
+                  url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+              }
+          }
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+                  }
+              }
+              repositories {
+                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
+              }
+          }
+          EOF
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -59,7 +89,16 @@ jobs:
         env:
           API_BASE_URL: ${{ inputs.api_base_url || 'http://10.0.2.2:8000' }}
         run: |
-          flutter build apk --release --dart-define=API_BASE_URL=$API_BASE_URL
+          for attempt in 1 2 3; do
+            if flutter build apk --release --dart-define=API_BASE_URL=$API_BASE_URL; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Build attempt $attempt failed (likely transient network); retrying in 15s..."
+            sleep 15
+          done
           cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/pithole-road-damage.apk
 
       - name: Upload APK artifact
@@ -79,7 +118,7 @@ jobs:
 
             ### How to run on mobile
             1. Download **`pithole-road-damage.apk`** below and install it on your Android phone.
-            2. Open the app → tap **Server URL** on the Login screen and enter your backend URL (e.g. `http://<laptop-ip>:8000`, a Cloudflare Tunnel URL, or a cloud Docker URL).
+            2. Open the app → tap **Server URL** on the Login screen and enter your backend URL (e.g. your Colab Cloudflare Tunnel `https://....trycloudflare.com` URL or local LAN IP).
           files: app/build/app/outputs/flutter-apk/pithole-road-damage.apk
           make_latest: true
         env:
