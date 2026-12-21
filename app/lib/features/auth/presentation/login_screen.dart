@@ -76,6 +76,88 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
+  Future<void> _openServerUrlDialog(BuildContext context) async {
+    final ctrl = TextEditingController(text: ref.read(apiBaseUrlProvider));
+    String? statusMsg;
+    bool okStatus = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Backend Server URL'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter your FastAPI backend URL (LAN IP, Cloudflare Tunnel, or Cloud Docker URL).',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  labelText: 'API Base URL',
+                  hintText: 'https://your-server.trycloudflare.com',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+              if (statusMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  statusMsg!,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: okStatus ? Colors.green : Theme.of(ctx).colorScheme.error,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await ref.read(apiBaseUrlProvider.notifier).reset();
+                ctrl.text = ref.read(apiBaseUrlProvider);
+                setDlg(() {
+                  statusMsg = 'Reset to default URL.';
+                  okStatus = true;
+                });
+              },
+              child: const Text('Reset'),
+            ),
+            TextButton(
+              onPressed: () async {
+                final candidate = ctrl.text.trim();
+                if (!candidate.startsWith('http://') && !candidate.startsWith('https://')) {
+                  setDlg(() {
+                    statusMsg = 'URL must start with http:// or https://';
+                    okStatus = false;
+                  });
+                  return;
+                }
+                await ref.read(apiBaseUrlProvider.notifier).setUrl(candidate);
+                final healthy = await ref.read(apiClientProvider).checkHealth();
+                setDlg(() {
+                  okStatus = healthy;
+                  statusMsg = healthy ? 'Connected! Server is healthy.' : 'Saved, but /health could not be reached.';
+                });
+              },
+              child: const Text('Save & Test'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     ref.read(sessionRevokedNoticeProvider.notifier).state = null;
@@ -430,10 +512,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ),
                         Center(
-                          child: TextButton.icon(
-                            onPressed: () => showHelpCenterSheet(context, ref, initialEmail: _emailCtrl.text.trim()),
-                            icon: const Icon(Icons.help_outline_rounded, size: 18),
-                            label: const Text('Help Center & Account Appeals'),
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 4,
+                            children: [
+                              TextButton.icon(
+                                onPressed: () => showHelpCenterSheet(context, ref, initialEmail: _emailCtrl.text.trim()),
+                                icon: const Icon(Icons.help_outline_rounded, size: 18),
+                                label: const Text('Help Center'),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => _openServerUrlDialog(context),
+                                icon: const Icon(Icons.dns_outlined, size: 18),
+                                label: const Text('Server URL'),
+                              ),
+                            ],
                           ),
                         ),
                       ],

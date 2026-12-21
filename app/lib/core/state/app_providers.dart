@@ -12,6 +12,40 @@ import '../network/live_socket.dart';
 const String _prefDarkMode = 'pithole_dark_mode';
 const String _prefOnboardingDone = 'pithole_onboarding_done';
 const String _prefReduceTransparency = 'pithole_reduce_transparency';
+const String _prefApiBaseUrl = 'pithole_api_base_url';
+
+class ApiBaseUrlNotifier extends StateNotifier<String> {
+  ApiBaseUrlNotifier() : super(defaultApiBaseUrl()) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final saved = prefs.getString(_prefApiBaseUrl)?.trim();
+      if (saved != null && saved.isNotEmpty) state = saved;
+    } catch (_) {}
+  }
+
+  Future<void> setUrl(String rawUrl) async {
+    final cleaned = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isEmpty) return;
+    state = cleaned;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefApiBaseUrl, cleaned);
+    } catch (_) {}
+  }
+
+  Future<void> reset() async {
+    state = defaultApiBaseUrl();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefApiBaseUrl);
+    } catch (_) {}
+  }
+}
 
 class PersistedBoolNotifier extends StateNotifier<bool> {
   PersistedBoolNotifier(this._key, {bool initial = false}) : super(initial) {
@@ -67,7 +101,8 @@ final onboardingDoneProvider =
 final reduceTransparencyProvider =
     StateNotifierProvider<PersistedBoolNotifier, bool>((ref) => PersistedBoolNotifier(_prefReduceTransparency));
 
-final apiClientProvider = Provider<ApiClient>((ref) => ApiClient());
+final apiBaseUrlProvider = StateNotifierProvider<ApiBaseUrlNotifier, String>((ref) => ApiBaseUrlNotifier());
+final apiClientProvider = Provider<ApiClient>((ref) => ApiClient(baseUrl: ref.watch(apiBaseUrlProvider)));
 final connectionStatusProvider = StateProvider<LiveConnectionState>((ref) => LiveConnectionState.connecting);
 final sessionRevokedNoticeProvider = StateProvider<String?>((ref) => null);
 
