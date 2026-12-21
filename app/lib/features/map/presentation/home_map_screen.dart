@@ -148,7 +148,7 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
       context: context,
       useRootNavigator: true,
       showDragHandle: true,
-      builder: (_) => SafeArea(
+      builder: (sheetCtx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
           child: Column(
@@ -168,7 +168,7 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
               SoftButton(
                 label: 'Open Report Detail',
                 onPressed: () {
-                  Navigator.pop(context);
+                  Navigator.of(sheetCtx).pop();
                   context.push('/report/${r.id}');
                 },
               ),

@@ -51,6 +51,7 @@ class NotificationBellButton extends ConsumerWidget {
   void _showNotificationsSheet(BuildContext context, WidgetRef ref, String uid) {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (_) => Consumer(

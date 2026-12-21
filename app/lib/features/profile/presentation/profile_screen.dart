@@ -128,6 +128,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       showDragHandle: true,
       builder: (sheetCtx) => SafeArea(
         child: Column(
@@ -179,6 +180,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void _openLeaderboardSheet() {
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => DraggableScrollableSheet(
@@ -356,7 +358,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     children: [
                       _customCoverBytes != null
                           ? Image.memory(_customCoverBytes!, fit: BoxFit.cover, cacheWidth: 1200)
-                          : Image.asset('assets/images/profile_banner.jpg', fit: BoxFit.cover, cacheWidth: 1200),
+                          : Image.asset(
+                              'assets/images/profile_banner.jpg',
+                              fit: BoxFit.cover,
+                              cacheWidth: 1200,
+                              errorBuilder: (_, __, ___) => Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [cs.primary, cs.primaryContainer],
+                                  ),
+                                ),
+                              ),
+                            ),
                       Container(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(

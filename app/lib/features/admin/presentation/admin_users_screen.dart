@@ -30,6 +30,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
     ref.read(supportTicketsProvider.notifier).syncFromBackend();
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => DraggableScrollableSheet(
