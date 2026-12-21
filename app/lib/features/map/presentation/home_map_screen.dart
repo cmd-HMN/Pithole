@@ -87,7 +87,9 @@ class _HomeMapScreenState extends ConsumerState<HomeMapScreen> {
                   children: [
                     TileLayer(
                       urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      fallbackUrl: 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
                       userAgentPackageName: 'pk.edu.comsats.pithole',
+                      errorTileCallback: (_, __, ___) {},
                     ),
                     MarkerLayer(
                       markers: filtered.map((r) {
