@@ -109,6 +109,11 @@ class LiveStore:
                     role TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS support_tickets (
+                    id TEXT PRIMARY KEY,
+                    seq INTEGER NOT NULL,
+                    data_json TEXT NOT NULL
+                );
                 """
             )
 
@@ -206,11 +211,26 @@ class LiveStore:
             if not row:
                 return None
             rec = json.loads(row[1])
-            for key in ("status", "adminRemarks", "isFlaggedFake"):
+            for key in ("status", "adminRemarks", "isFlaggedFake", "confirmedBy", "pointsAwardedStages"):
                 if key in updates:
                     rec[key] = updates[key]
             conn.execute("UPDATE reports SET data_json = ? WHERE id = ?", (json.dumps(rec), report_id))
             return rec
+
+    def confirm_report(self, report_id: str, uid: str) -> tuple[dict[str, Any] | None, bool]:
+        """Add uid to report.confirmedBy if not already present. Returns (report, added)."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT data_json FROM reports WHERE id = ?", (report_id,)).fetchone()
+            if not row:
+                return None, False
+            rec = json.loads(row[0])
+            confirmed = list(rec.get("confirmedBy") or [])
+            if uid in confirmed:
+                return rec, False
+            confirmed.append(uid)
+            rec["confirmedBy"] = confirmed
+            conn.execute("UPDATE reports SET data_json = ? WHERE id = ?", (json.dumps(rec), report_id))
+            return rec, True
 
     # --- Accounts ---
     def list_accounts(self, *, include_cnic: bool = False) -> list[dict[str, Any]]:
@@ -261,13 +281,53 @@ class LiveStore:
             if not row:
                 return None
             rec = json.loads(row[1])
-            for key in ("name", "email", "avatarBase64", "verificationStatus", "strikes", "isBanned"):
+            for key in ("name", "email", "avatarBase64", "verificationStatus", "strikes", "isBanned", "points"):
                 if key in updates:
                     rec[key] = updates[key]
             conn.execute("UPDATE accounts SET data_json = ? WHERE uid = ?", (json.dumps(rec), uid))
         if updates.get("isBanned"):
             self.delete_sessions_for_user(uid)
         return sanitize_account(rec)
+
+    def adjust_account_points(self, uid: str, delta: int) -> dict[str, Any] | None:
+        """Atomically add/subtract civic points on an account, floored at 0."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT data_json FROM accounts WHERE uid = ?", (uid,)).fetchone()
+            if not row:
+                return None
+            rec = json.loads(row[0])
+            current = int(rec.get("points", 0) or 0)
+            rec["points"] = max(0, current + int(delta))
+            conn.execute("UPDATE accounts SET data_json = ? WHERE uid = ?", (json.dumps(rec), uid))
+            return sanitize_account(rec)
+
+    # --- Support / Appeal Tickets ---
+    def list_support_tickets(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT data_json FROM support_tickets ORDER BY seq DESC").fetchall()
+        return [json.loads(r[0]) for r in rows]
+
+    def create_support_ticket(self, record: dict[str, Any]) -> dict[str, Any]:
+        tid = _validate_safe_id(str(record["id"]), "ticket_id")
+        with self._lock, self._connect() as conn:
+            seq = self._next_seq(conn, "support_tickets")
+            conn.execute(
+                "INSERT OR REPLACE INTO support_tickets (id, seq, data_json) VALUES (?, ?, ?)",
+                (tid, seq, json.dumps(record)),
+            )
+        return record
+
+    def patch_support_ticket(self, ticket_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT data_json FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
+            if not row:
+                return None
+            rec = json.loads(row[0])
+            for key in ("status", "adminReply", "resolvedAt"):
+                if key in updates:
+                    rec[key] = updates[key]
+            conn.execute("UPDATE support_tickets SET data_json = ? WHERE id = ?", (json.dumps(rec), ticket_id))
+            return rec
 
     # --- Notifications ---
     def list_notifications(self, user_id: str | None = None) -> list[dict[str, Any]]:

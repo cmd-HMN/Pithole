@@ -68,6 +68,7 @@ class UserProfile {
     this.verificationStatus = 'approved',
     this.strikes = const [],
     this.isBanned = false,
+    this.points = 0,
   });
 
   final String uid;
@@ -83,10 +84,39 @@ class UserProfile {
   final String verificationStatus; // 'pending' | 'approved' | 'rejected'
   final List<StrikeRecord> strikes;
   final bool isBanned;
+  final int points;
 
   bool get isAdmin => role == 'admin';
   bool get isApproved => isAdmin || verificationStatus == 'approved';
   int get strikeCount => strikes.length;
+
+  String get civicRank {
+    if (points >= 350) return 'City Hero';
+    if (points >= 150) return 'Civic Champion';
+    if (points >= 50) return 'Road Guardian';
+    return 'Scout';
+  }
+
+  String get nextRankName {
+    if (points >= 350) return 'Max Rank';
+    if (points >= 150) return 'City Hero';
+    if (points >= 50) return 'Civic Champion';
+    return 'Road Guardian';
+  }
+
+  int get nextRankThreshold {
+    if (points >= 350) return 350;
+    if (points >= 150) return 350;
+    if (points >= 50) return 150;
+    return 50;
+  }
+
+  double get rankProgress {
+    if (points >= 350) return 1.0;
+    if (points >= 150) return (points - 150) / 200.0;
+    if (points >= 50) return (points - 50) / 100.0;
+    return points / 50.0;
+  }
 
   UserProfile copyWith({
     String? name,
@@ -100,6 +130,7 @@ class UserProfile {
     String? verificationStatus,
     List<StrikeRecord>? strikes,
     bool? isBanned,
+    int? points,
   }) {
     return UserProfile(
       uid: uid,
@@ -115,6 +146,7 @@ class UserProfile {
       verificationStatus: verificationStatus ?? this.verificationStatus,
       strikes: strikes ?? this.strikes,
       isBanned: isBanned ?? this.isBanned,
+      points: points ?? this.points,
     );
   }
 }
@@ -194,6 +226,7 @@ class DamageReport {
     this.priority = const PriorityInfo(score: 0.0, reasoning: 'Pending prioritization', suggestedAction: 'Inspect'),
     this.adminRemarks = '',
     this.isFlaggedFake = false,
+    this.confirmedBy = const [],
   });
 
   final String id;
@@ -217,8 +250,10 @@ class DamageReport {
   final PriorityInfo priority;
   final String adminRemarks;
   final bool isFlaggedFake;
+  final List<String> confirmedBy;
 
   bool get isLegit => !isFlaggedFake && status != 'Rejected';
+  int get confirmationCount => confirmedBy.length;
 
   DamageReport copyWith({
     String? status,
@@ -229,6 +264,7 @@ class DamageReport {
     double? depthScore,
     List<DetectionBox>? detections,
     bool? isFlaggedFake,
+    List<String>? confirmedBy,
   }) {
     return DamageReport(
       id: id,
@@ -252,6 +288,90 @@ class DamageReport {
       priority: priority ?? this.priority,
       adminRemarks: adminRemarks ?? this.adminRemarks,
       isFlaggedFake: isFlaggedFake ?? this.isFlaggedFake,
+      confirmedBy: confirmedBy ?? this.confirmedBy,
     );
   }
+}
+
+class LeaderboardEntry {
+  const LeaderboardEntry({
+    required this.uid,
+    required this.name,
+    required this.points,
+    required this.rank,
+    required this.reportsCount,
+    required this.resolvedCount,
+  });
+
+  final String uid;
+  final String name;
+  final int points;
+  final String rank;
+  final int reportsCount;
+  final int resolvedCount;
+
+  factory LeaderboardEntry.fromMap(Map<String, dynamic> m) => LeaderboardEntry(
+        uid: (m['uid'] ?? '').toString(),
+        name: (m['name'] ?? 'Citizen').toString(),
+        points: ((m['points'] as num?) ?? 0).toInt(),
+        rank: (m['rank'] ?? 'Scout').toString(),
+        reportsCount: ((m['reportsCount'] as num?) ?? 0).toInt(),
+        resolvedCount: ((m['resolvedCount'] as num?) ?? 0).toInt(),
+      );
+}
+
+class SupportTicket {
+  const SupportTicket({
+    required this.id,
+    required this.email,
+    required this.category,
+    required this.message,
+    required this.status,
+    required this.createdAt,
+    this.adminReply = '',
+    this.accountUid,
+    this.accountName = '',
+    this.accountIsBanned = false,
+    this.accountStrikeCount = 0,
+  });
+
+  final String id;
+  final String email;
+  final String category;
+  final String message;
+  final String status;
+  final DateTime createdAt;
+  final String adminReply;
+  final String? accountUid;
+  final String accountName;
+  final bool accountIsBanned;
+  final int accountStrikeCount;
+
+  factory SupportTicket.fromMap(Map<String, dynamic> m) => SupportTicket(
+        id: (m['id'] ?? '').toString(),
+        email: (m['email'] ?? '').toString(),
+        category: (m['category'] ?? 'other').toString(),
+        message: (m['message'] ?? '').toString(),
+        status: (m['status'] ?? 'open').toString(),
+        createdAt: DateTime.tryParse((m['createdAt'] ?? '').toString()) ?? DateTime.now(),
+        adminReply: (m['adminReply'] ?? '').toString(),
+        accountUid: m['accountUid']?.toString(),
+        accountName: (m['accountName'] ?? '').toString(),
+        accountIsBanned: (m['accountIsBanned'] as bool?) ?? false,
+        accountStrikeCount: ((m['accountStrikeCount'] as num?) ?? 0).toInt(),
+      );
+
+  SupportTicket copyWith({String? status, String? adminReply, bool? accountIsBanned}) => SupportTicket(
+        id: id,
+        email: email,
+        category: category,
+        message: message,
+        status: status ?? this.status,
+        createdAt: createdAt,
+        adminReply: adminReply ?? this.adminReply,
+        accountUid: accountUid,
+        accountName: accountName,
+        accountIsBanned: accountIsBanned ?? this.accountIsBanned,
+        accountStrikeCount: accountStrikeCount,
+      );
 }

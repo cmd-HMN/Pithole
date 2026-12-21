@@ -20,6 +20,9 @@ class ReportDetailScreen extends ConsumerWidget {
     }
     final r = match.first;
     final api = ref.read(apiClientProvider);
+    final user = ref.watch(currentUserProvider);
+    final alreadyConfirmed = user != null && r.confirmedBy.contains(user.uid);
+    final canConfirm = user != null && !user.isAdmin && r.userId != user.uid && r.isLegit && !alreadyConfirmed;
 
     return Scaffold(
       appBar: AppBar(title: Text('Report ${r.id}')),
@@ -127,6 +130,47 @@ class ReportDetailScreen extends ConsumerWidget {
           Text(r.priority.reasoning),
           const SizedBox(height: 8),
           Text('Suggested Action: ${r.priority.suggestedAction}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Icon(Icons.verified_outlined, size: 18),
+              const SizedBox(width: 6),
+              Text(
+                '${r.confirmationCount} community confirmation${r.confirmationCount == 1 ? '' : 's'}',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              const Spacer(),
+              if (alreadyConfirmed)
+                const Chip(
+                  avatar: Icon(Icons.check_circle_rounded, size: 16, color: Colors.green),
+                  label: Text('Confirmed', style: TextStyle(fontSize: 12)),
+                  visualDensity: VisualDensity.compact,
+                )
+              else if (canConfirm)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final pts = await ref.read(reportsProvider.notifier).confirmDamage(r.id, user.uid);
+                      await ref.read(accountsProvider.notifier).syncFromBackend();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          behavior: SnackBarBehavior.floating,
+                          content: Text(pts > 0 ? 'Damage confirmed! +$pts civic pts earned.' : 'Damage confirmed.'),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(behavior: SnackBarBehavior.floating, content: Text(e.toString())),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.thumb_up_alt_outlined, size: 16),
+                  label: const Text('Confirm (+5 pts)'),
+                ),
+            ],
+          ),
           const SizedBox(height: 16),
           if (r.annotatedVideoUrl != null && r.annotatedVideoUrl!.isNotEmpty) ...[
             SoftButton(

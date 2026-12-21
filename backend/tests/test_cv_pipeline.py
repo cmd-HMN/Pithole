@@ -86,6 +86,29 @@ def test_signed_depression_ignores_raised_bumps_and_handles_full_mask():
     assert 0.0 < full_score <= 1.0
 
 
+def test_plane_detrended_depth_handles_sloped_road_and_bottom_edge():
+    # Vertical camera perspective slope (0 at top/sky -> 100 at bottom/foreground road)
+    yy = np.linspace(0.0, 100.0, 256, dtype=np.float32)[:, None]
+    sloped_road = np.repeat(yy, 256, axis=1)
+
+    # Flat crack on sloped road -> ~0 depression
+    flat_mask = np.zeros((256, 256), dtype=np.uint8)
+    flat_mask[160:185, 110:150] = 1
+    assert compute_mask_ring_depth_score(sloped_road, flat_mask) < 0.05
+
+    # Pothole near bottom edge -> must score clearly positive despite upward-only ring
+    pothole_road = sloped_road.copy()
+    pothole_road[225:252, 110:150] -= 3.0
+    bot_mask = np.zeros((256, 256), dtype=np.uint8)
+    bot_mask[225:252, 110:150] = 1
+    assert compute_mask_ring_depth_score(pothole_road, bot_mask) > 0.25
+
+    # Raised speed bump on sloped road -> 0.0
+    bump_road = sloped_road.copy()
+    bump_road[160:185, 110:150] += 3.0
+    assert compute_mask_ring_depth_score(bump_road, flat_mask) == 0.0
+
+
 def test_pipeline_passes_bgr_to_ultralytics_detector_and_sam():
     from types import SimpleNamespace
     from backend.app.cv_pipeline.pipeline import RoadDamageCVPipeline

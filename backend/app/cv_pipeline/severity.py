@@ -24,30 +24,37 @@ class SeverityResult:
 
 
 def compute_mask_ring_depth_score(depth_map: np.ndarray, mask: np.ndarray) -> float:
-    """Compare median relative depth inside damage mask vs a dilated surrounding road ring.
+    """Compare plane-detrended relative depth inside damage mask vs surrounding road ring.
 
     Depth Anything V2 outputs relative inverse depth (closer/higher = larger value,
-    deeper pothole depression = smaller value). Using signed (d_ring - d_mask)
-    specifically isolates depressions below the surrounding road plane rather than
-    raised bumps/curbs. Full-frame masks fall back to intra-mask spread.
+    deeper pothole depression = smaller value). Subtracting a smooth Gaussian road
+    plane first removes camera perspective slope so masks near the bottom border or
+    on tilted roads do not get cancelled out, while signed (d_ring - d_mask) still
+    isolates depressions below the road plane rather than raised bumps/curbs.
     """
     if mask.sum() == 0:
         return 0.0
-    if depth_map.shape != mask.shape:
-        depth_map = cv2.resize(depth_map.astype(np.float32), (mask.shape[1], mask.shape[0]), interpolation=cv2.INTER_LINEAR)
+    d = depth_map.astype(np.float32)
+    if d.shape[:2] != mask.shape[:2]:
+        d = cv2.resize(d, (mask.shape[1], mask.shape[0]), interpolation=cv2.INTER_LINEAR)
     h, w = mask.shape[:2]
     max_radius = max(3, min(31, int(round(0.08 * min(h, w)))))
     radius = max(3, min(max_radius, int(round(0.15 * np.sqrt(float(mask.sum()))))))
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
     ring = np.logical_and(cv2.dilate(mask.astype(np.uint8), kernel) > 0, mask == 0)
-    spread = float(np.percentile(depth_map, 95) - np.percentile(depth_map, 5)) + 1e-6
+    spread = float(np.percentile(d, 95) - np.percentile(d, 5)) + 1e-6
     if ring.sum() == 0:
         # Full-frame mask has no external road ring; use normalized internal relief.
-        return float(np.clip(float(np.std(depth_map[mask > 0])) / spread * 2.0, 0.0, 1.0))
-    d_mask = float(np.median(depth_map[mask > 0]))
-    d_ring = float(np.median(depth_map[ring]))
-    # Signed depression: deeper cavity -> d_mask < d_ring -> positive value.
-    depression = max(0.0, d_ring - d_mask) / spread
+        return float(np.clip(float(np.std(d[mask > 0])) / spread * 2.0, 0.0, 1.0))
+    sigma = max(15.0, min(h, w) * 0.045)
+    plane = cv2.GaussianBlur(d, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    detrended = d - plane
+    d_mask = float(np.median(detrended[mask > 0]))
+    d_ring = float(np.median(detrended[ring]))
+    local_spread = float(np.percentile(detrended, 95) - np.percentile(detrended, 5)) + 1e-6
+    denom = min(spread, max(local_spread * 3.0, spread * 0.15))
+    # Signed depression on detrended road surface: deeper cavity -> d_mask < d_ring -> positive.
+    depression = max(0.0, d_ring - d_mask) / denom
     return float(np.clip(depression * 3.0, 0.0, 1.0))
 
 

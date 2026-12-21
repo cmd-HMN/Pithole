@@ -444,8 +444,13 @@ async def analyze_uploaded_image(
         "reportPdfUrl": f"/artifacts/{report_id}/pdf",
         "adminRemarks": "",
         "isFlaggedFake": False,
+        "confirmedBy": [],
+        "pointsAwardedStages": ["submitted"] if dets_json else [],
     }
     await asyncio.to_thread(_live_store.upsert_report, live_record)
+    if dets_json:
+        await asyncio.to_thread(_live_store.adjust_account_points, user_id, 10)
+        await _broadcast_live("accounts")
     await _broadcast_live("reports")
     return {
         "reportId": report_id,
@@ -543,8 +548,13 @@ async def analyze_uploaded_video(
         "annotatedVideoUrl": f"/artifacts/{report_id}/video",
         "adminRemarks": "",
         "isFlaggedFake": False,
+        "confirmedBy": [],
+        "pointsAwardedStages": ["submitted"] if dets_json else [],
     }
     await asyncio.to_thread(_live_store.upsert_report, live_record)
+    if dets_json:
+        await asyncio.to_thread(_live_store.adjust_account_points, user_id, 10)
+        await _broadcast_live("accounts")
     await _broadcast_live("reports")
     return {
         "reportId": report_id,
@@ -595,6 +605,7 @@ async def live_register(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         "verificationStatus": "pending",
         "isBanned": False,
         "strikes": [],
+        "points": 0,
     }
     user_clean = await asyncio.to_thread(_live_store.upsert_account, account_rec, hash_plaintext=True)
     token = await asyncio.to_thread(_live_store.create_session, uid, "citizen")
@@ -630,17 +641,194 @@ async def list_live_reports() -> dict[str, Any]:
     return {"reports": await asyncio.to_thread(_live_store.list_reports)}
 
 
+def _civic_rank(points: int) -> str:
+    if points >= 350:
+        return "City Hero"
+    if points >= 150:
+        return "Civic Champion"
+    if points >= 50:
+        return "Road Guardian"
+    return "Scout"
+
+
 @app.patch("/live/reports/{report_id}")
 async def update_live_report(
     report_id: str,
     payload: dict[str, Any] = Body(...),
     _admin: dict[str, str] = Depends(_require_admin_session),
 ) -> dict[str, Any]:
-    rec = await asyncio.to_thread(_live_store.patch_report, report_id, payload)
+    existing = await asyncio.to_thread(_live_store.get_report, report_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+    stages = list(existing.get("pointsAwardedStages") or [])
+    new_status = str(payload.get("status", existing.get("status", "")))
+    is_fake = bool(payload.get("isFlaggedFake", existing.get("isFlaggedFake", False)))
+    reporter_uid = str(existing.get("userId", ""))
+    delta = 0
+    if (is_fake or new_status == "Rejected") and "rejected_penalty" not in stages:
+        stages.append("rejected_penalty")
+        delta -= 20
+    else:
+        if new_status in ("Verified", "Assigned") and "verified" not in stages:
+            stages.append("verified")
+            delta += 25
+        if new_status == "Resolved" and "resolved" not in stages:
+            stages.append("resolved")
+            delta += 40
+    patch_body = {**payload, "pointsAwardedStages": stages}
+    rec = await asyncio.to_thread(_live_store.patch_report, report_id, patch_body)
     if not rec:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+    if delta != 0 and reporter_uid:
+        await asyncio.to_thread(_live_store.adjust_account_points, reporter_uid, delta)
+        await _broadcast_live("accounts")
     await _broadcast_live("reports")
     return rec
+
+
+@app.post("/live/reports/{report_id}/confirm")
+async def confirm_live_report(
+    report_id: str,
+    session: dict[str, str] = Depends(_require_session),
+) -> dict[str, Any]:
+    uid = str(session.get("uid", ""))
+    existing = await asyncio.to_thread(_live_store.get_report, report_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+    if str(existing.get("userId", "")) == uid:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot confirm your own report.")
+    rec, added = await asyncio.to_thread(_live_store.confirm_report, report_id, uid)
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
+    if added:
+        await asyncio.to_thread(_live_store.adjust_account_points, uid, 5)
+        await _broadcast_live("accounts")
+        await _broadcast_live("reports")
+    return {"report": rec, "added": added, "pointsAwarded": 5 if added else 0}
+
+
+@app.get("/live/leaderboard")
+async def get_civic_leaderboard() -> dict[str, Any]:
+    accounts = await asyncio.to_thread(_live_store.list_accounts, include_cnic=False)
+    reports = await asyncio.to_thread(_live_store.list_reports)
+    reports_by_user: dict[str, int] = {}
+    resolved_by_user: dict[str, int] = {}
+    for r in reports:
+        if r.get("isFlaggedFake") or r.get("status") == "Rejected":
+            continue
+        uid = str(r.get("userId", ""))
+        reports_by_user[uid] = reports_by_user.get(uid, 0) + 1
+        if r.get("status") == "Resolved":
+            resolved_by_user[uid] = resolved_by_user.get(uid, 0) + 1
+    entries = []
+    for a in accounts:
+        if a.get("role") == "admin" or a.get("isBanned"):
+            continue
+        uid = str(a.get("uid", ""))
+        pts = int(a.get("points", 0) or 0)
+        entries.append({
+            "uid": uid,
+            "name": str(a.get("name", "Citizen")),
+            "points": pts,
+            "rank": _civic_rank(pts),
+            "reportsCount": reports_by_user.get(uid, 0),
+            "resolvedCount": resolved_by_user.get(uid, 0),
+        })
+    entries.sort(key=lambda e: (e["points"], e["resolvedCount"], e["reportsCount"]), reverse=True)
+    return {"leaderboard": entries[:25]}
+
+
+# --- Help Center & Account Strike Appeals (POST is public so suspended users can appeal) ---
+_ALLOWED_TICKET_CATEGORIES = {"strike_appeal", "cnic_issue", "technical", "other"}
+
+
+@app.post("/live/support/tickets")
+async def create_support_ticket(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    email = str(payload.get("email", "")).strip().lower()
+    category = str(payload.get("category", "strike_appeal")).strip().lower()
+    message = str(payload.get("message", "")).strip()
+    if "@" not in email or len(email) > 120:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Please enter a valid account email.")
+    if category not in _ALLOWED_TICKET_CATEGORIES:
+        category = "other"
+    if len(message) < 10 or len(message) > 2000:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Please describe your issue (10 to 2000 characters).",
+        )
+    matched = await asyncio.to_thread(_live_store.get_account_by_email_raw, email)
+    tid = f"TKT-{uuid.uuid4().hex[:6].upper()}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    ticket = {
+        "id": tid,
+        "email": email,
+        "category": category,
+        "message": message,
+        "status": "open",
+        "adminReply": "",
+        "createdAt": now_iso,
+        "resolvedAt": None,
+        "accountUid": str(matched["uid"]) if matched else None,
+        "accountName": str(matched.get("name", "")) if matched else "",
+        "accountIsBanned": bool(matched.get("isBanned", False)) if matched else False,
+        "accountStrikeCount": len(matched.get("strikes") or []) if matched else 0,
+    }
+    await asyncio.to_thread(_live_store.create_support_ticket, ticket)
+    await asyncio.to_thread(
+        _live_store.create_notification,
+        {
+            "id": f"ntf-tkt-{tid}",
+            "userId": "admin-default",
+            "title": "New Help Center Appeal" if category == "strike_appeal" else "New Support Ticket",
+            "body": f"{email} ({category.replace('_', ' ')}): {message[:90]}",
+            "type": "strike" if category == "strike_appeal" else "new_signup",
+            "createdAt": now_iso,
+            "isRead": False,
+            "requiresPopup": False,
+            "actionRoute": "/admin/users",
+            "actionLabel": "Review Appeals",
+        },
+    )
+    await _broadcast_live("tickets")
+    await _broadcast_live("notifications")
+    return ticket
+
+
+@app.get("/live/support/tickets")
+async def list_support_tickets(_admin: dict[str, str] = Depends(_require_admin_session)) -> dict[str, Any]:
+    return {"tickets": await asyncio.to_thread(_live_store.list_support_tickets)}
+
+
+@app.patch("/live/support/tickets/{ticket_id}")
+async def patch_support_ticket(
+    ticket_id: str,
+    payload: dict[str, Any] = Body(...),
+    _admin: dict[str, str] = Depends(_require_admin_session),
+) -> dict[str, Any]:
+    tickets = await asyncio.to_thread(_live_store.list_support_tickets)
+    target = next((t for t in tickets if t.get("id") == ticket_id), None)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Support ticket not found.")
+    updates: dict[str, Any] = {}
+    if "status" in payload and str(payload["status"]) in ("open", "resolved", "dismissed"):
+        updates["status"] = str(payload["status"])
+        if updates["status"] in ("resolved", "dismissed"):
+            updates["resolvedAt"] = datetime.now(timezone.utc).isoformat()
+    if "adminReply" in payload:
+        updates["adminReply"] = str(payload["adminReply"]).strip()[:1000]
+    rec = await asyncio.to_thread(_live_store.patch_support_ticket, ticket_id, updates)
+    if payload.get("unbanAccount") and target.get("accountUid"):
+        uid = str(target["accountUid"])
+        raw_acc = await asyncio.to_thread(_live_store.get_account_raw, uid)
+        if raw_acc:
+            strikes = list(raw_acc.get("strikes") or [])
+            # Clear the most recent strike on successful appeal so user is below 3 strikes.
+            if strikes:
+                strikes = strikes[1:]
+            await asyncio.to_thread(_live_store.patch_account, uid, {"isBanned": False, "strikes": strikes})
+            await _broadcast_live("accounts")
+    await _broadcast_live("tickets")
+    return rec or target
 
 
 @app.get("/live/accounts")

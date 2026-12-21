@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/state/app_providers.dart';
 import '../../../core/widgets/glass_widgets.dart';
 import '../../../core/widgets/soft_widgets.dart';
+import 'help_center_sheet.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -361,6 +362,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         if (_error != null) ...[
                           const SizedBox(height: 12),
                           Text(_error!, style: TextStyle(color: cs.error, fontSize: 13, fontWeight: FontWeight.w600)),
+                          if (_error!.toLowerCase().contains('suspend') || _error!.toLowerCase().contains('ban'))
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                                onPressed: () => showHelpCenterSheet(context, ref, initialEmail: _emailCtrl.text.trim()),
+                                icon: const Icon(Icons.support_agent_rounded, size: 18),
+                                label: const Text('Appeal Suspension in Help Center'),
+                              ),
+                            ),
                         ],
                         const SizedBox(height: 22),
                         SoftButton(
@@ -369,16 +380,26 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           onPressed: _submit,
                         ),
                         const SizedBox(height: 14),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton(
-                            style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                            onPressed: () => setState(() {
-                              _isSignup = !_isSignup;
-                              _error = null;
-                            }),
-                            child: Text(_isSignup ? 'Already have an account? Sign In' : "Don't have an account? Sign Up"),
-                          ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: TextButton(
+                                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                                onPressed: () => setState(() {
+                                  _isSignup = !_isSignup;
+                                  _error = null;
+                                }),
+                                child: Text(_isSignup ? 'Have an account? Sign In' : "Don't have an account? Sign Up"),
+                              ),
+                            ),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 6)),
+                              onPressed: () => showHelpCenterSheet(context, ref, initialEmail: _emailCtrl.text.trim()),
+                              icon: const Icon(Icons.help_outline_rounded, size: 18),
+                              label: const Text('Help Center'),
+                            ),
+                          ],
                         ),
                       ],
                     ),

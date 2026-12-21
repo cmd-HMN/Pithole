@@ -259,3 +259,97 @@ def test_livestore_hashing_sessions_and_path_traversal(tmp_path):
     assert store.artifact_path("../../etc/passwd", "pdf") is None
     with pytest.raises(ValueError):
         store.save_artifacts("../escape", original=b"x", annotated=b"x", depth=b"x", pdf=b"x")
+
+
+def test_points_confirmations_leaderboard_and_support_appeals(tmp_path, monkeypatch):
+    from backend.app import main as main_mod
+    from backend.app.live_store import LiveStore
+
+    store = LiveStore(tmp_path / "live_store")
+    admin = store.ensure_default_admin("admin@test.com", "adminpass123")
+    c1 = store.upsert_account(
+        {
+            "uid": "cit-1",
+            "name": "Ali",
+            "email": "ali@test.com",
+            "role": "citizen",
+            "password": "password123",
+            "verificationStatus": "approved",
+            "isBanned": False,
+            "strikes": [],
+            "points": 10,
+        }
+    )
+    c2 = store.upsert_account(
+        {
+            "uid": "cit-2",
+            "name": "Sara",
+            "email": "sara@test.com",
+            "role": "citizen",
+            "password": "password123",
+            "verificationStatus": "approved",
+            "isBanned": True,
+            "strikes": [{"reportId": "R-0", "reason": "fake", "issuedAt": "2026-01-01T00:00:00Z"}],
+            "points": 0,
+        }
+    )
+    store.upsert_report(
+        {
+            "id": "REP-1",
+            "userId": c1["uid"],
+            "status": "Analyzed",
+            "confirmedBy": [],
+            "pointsAwardedStages": ["submitted"],
+        }
+    )
+    monkeypatch.setattr(main_mod, "_live_store", store)
+
+    admin_tok = store.create_session(admin["uid"], "admin")
+    c1_tok = store.create_session(c1["uid"], "citizen")
+    c2_tok = store.create_session(c2["uid"], "citizen")
+    client = TestClient(app)
+
+    # Admin verifies (+25) then resolves (+40); repeat resolve does not double-award.
+    r1 = client.patch("/live/reports/REP-1", json={"status": "Verified"}, headers={"X-Session-Token": admin_tok})
+    assert r1.status_code == 200
+    r2 = client.patch("/live/reports/REP-1", json={"status": "Resolved"}, headers={"X-Session-Token": admin_tok})
+    assert r2.status_code == 200
+    r3 = client.patch("/live/reports/REP-1", json={"status": "Resolved"}, headers={"X-Session-Token": admin_tok})
+    assert r3.status_code == 200
+    assert store.get_account_raw("cit-1")["points"] == 75  # 10 + 25 + 40
+
+    # Confirm damage: self-confirm blocked; other user gets +5 once.
+    assert client.post("/live/reports/REP-1/confirm", headers={"X-Session-Token": c1_tok}).status_code == 400
+    cf1 = client.post("/live/reports/REP-1/confirm", headers={"X-Session-Token": c2_tok})
+    assert cf1.status_code == 200 and cf1.json()["added"] is True and cf1.json()["pointsAwarded"] == 5
+    cf2 = client.post("/live/reports/REP-1/confirm", headers={"X-Session-Token": c2_tok})
+    assert cf2.status_code == 200 and cf2.json()["added"] is False
+
+    # Leaderboard returns non-banned citizens sorted by points
+    lb = client.get("/live/leaderboard")
+    assert lb.status_code == 200
+    rows = lb.json()["leaderboard"]
+    assert len(rows) == 1 and rows[0]["uid"] == "cit-1" and rows[0]["points"] == 75 and rows[0]["rank"] == "Road Guardian"
+
+    # Banned user submits strike appeal WITHOUT auth token
+    tkt = client.post(
+        "/live/support/tickets",
+        json={"email": "sara@test.com", "category": "strike_appeal", "message": "My photo was a real pothole, please review my strike."},
+    )
+    assert tkt.status_code == 200
+    tid = tkt.json()["id"]
+    assert tkt.json()["accountUid"] == "cit-2" and tkt.json()["accountIsBanned"] is True
+
+    # Non-admin blocked from listing tickets; admin can list & unban via ticket resolution
+    assert client.get("/live/support/tickets", headers={"X-Session-Token": c1_tok}).status_code == 403
+    lst = client.get("/live/support/tickets", headers={"X-Session-Token": admin_tok})
+    assert lst.status_code == 200 and len(lst.json()["tickets"]) == 1
+
+    res = client.patch(
+        f"/live/support/tickets/{tid}",
+        json={"status": "resolved", "adminReply": "Strike removed after review.", "unbanAccount": True},
+        headers={"X-Session-Token": admin_tok},
+    )
+    assert res.status_code == 200 and res.json()["status"] == "resolved"
+    sara = store.get_account_raw("cit-2")
+    assert sara is not None and sara["isBanned"] is False and len(sara["strikes"]) == 0

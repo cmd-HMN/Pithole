@@ -107,6 +107,7 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
       verificationStatus: (m['verificationStatus'] ?? 'pending').toString(),
       strikes: strikes,
       isBanned: (m['isBanned'] as bool?) ?? false,
+      points: ((m['points'] as num?) ?? 0).toInt(),
     );
   }
 
@@ -393,6 +394,7 @@ class ReportsNotifier extends StateNotifier<List<DamageReport>> {
         ),
         adminRemarks: (m['adminRemarks'] ?? '').toString(),
         isFlaggedFake: (m['isFlaggedFake'] as bool?) ?? false,
+        confirmedBy: ((m['confirmedBy'] as List?) ?? const []).map((e) => e.toString()).toList(),
       );
     }).toList();
 
@@ -425,7 +427,72 @@ class ReportsNotifier extends StateNotifier<List<DamageReport>> {
         if (r.id == reportId) r.copyWith(status: 'Rejected', adminRemarks: reason, isFlaggedFake: true) else r,
     ];
   }
+
+  Future<int> confirmDamage(String reportId, String uid) async {
+    final res = await _api.confirmLiveReport(reportId);
+    final added = (res['added'] as bool?) ?? false;
+    final pts = ((res['pointsAwarded'] as num?) ?? 0).toInt();
+    if (added) {
+      state = [
+        for (final r in state)
+          if (r.id == reportId && !r.confirmedBy.contains(uid))
+            r.copyWith(confirmedBy: [...r.confirmedBy, uid])
+          else
+            r,
+      ];
+    }
+    return pts;
+  }
 }
+
+class SupportTicketsNotifier extends StateNotifier<List<SupportTicket>> {
+  SupportTicketsNotifier(this._api) : super(const []);
+
+  final ApiClient _api;
+
+  Future<void> syncFromBackend() async {
+    final raw = await _api.fetchSupportTickets();
+    if (raw != null && mounted) {
+      state = raw.map(SupportTicket.fromMap).toList();
+    }
+  }
+
+  Future<void> resolveTicket(
+    String ticketId, {
+    required String status,
+    String adminReply = '',
+    bool unbanAccount = false,
+  }) async {
+    await _api.patchSupportTicket(
+      ticketId,
+      status: status,
+      adminReply: adminReply,
+      unbanAccount: unbanAccount,
+    );
+    state = [
+      for (final t in state)
+        if (t.id == ticketId)
+          t.copyWith(
+            status: status,
+            adminReply: adminReply.isNotEmpty ? adminReply : t.adminReply,
+            accountIsBanned: unbanAccount ? false : t.accountIsBanned,
+          )
+        else
+          t,
+    ];
+  }
+}
+
+final supportTicketsProvider = StateNotifierProvider<SupportTicketsNotifier, List<SupportTicket>>(
+  (ref) => SupportTicketsNotifier(ref.watch(apiClientProvider)),
+);
+
+final leaderboardProvider = FutureProvider<List<LeaderboardEntry>>((ref) async {
+  // Re-fetch when accounts or reports update
+  ref.watch(accountsProvider);
+  final raw = await ref.read(apiClientProvider).fetchLeaderboard();
+  return raw.map(LeaderboardEntry.fromMap).toList();
+});
 
 final reportsProvider = StateNotifierProvider<ReportsNotifier, List<DamageReport>>(
   (ref) => ReportsNotifier(ref.watch(apiClientProvider)),

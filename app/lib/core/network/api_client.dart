@@ -287,4 +287,73 @@ class ApiClient {
       debugPrint('clearLiveNotificationsForUser failed: $e');
     }
   }
+
+  // --- Civic Points, Confirmations & Leaderboard ---
+  Future<Map<String, dynamic>> confirmLiveReport(String reportId) async {
+    try {
+      final res = await dio.post<Map<String, dynamic>>('/live/reports/$reportId/confirm');
+      return res.data ?? <String, dynamic>{};
+    } on DioException catch (e) {
+      throw _mapDioError(e, 'Could not confirm damage.');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> fetchLeaderboard() async {
+    try {
+      final res = await dio.get<Map<String, dynamic>>('/live/leaderboard');
+      final list = (res.data?['leaderboard'] as List?) ?? const [];
+      return list.whereType<Map<String, dynamic>>().toList();
+    } catch (e) {
+      debugPrint('fetchLeaderboard failed: $e');
+      return const [];
+    }
+  }
+
+  // --- Help Center & Strike Appeals ---
+  Future<Map<String, dynamic>> submitSupportTicket({
+    required String email,
+    required String category,
+    required String message,
+  }) async {
+    try {
+      final res = await dio.post<Map<String, dynamic>>(
+        '/live/support/tickets',
+        data: {'email': email.trim(), 'category': category, 'message': message.trim()},
+      );
+      return res.data ?? <String, dynamic>{};
+    } on DioException catch (e) {
+      throw _mapDioError(e, 'Could not submit your support request.');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>?> fetchSupportTickets() async {
+    try {
+      final res = await dio.get<Map<String, dynamic>>('/live/support/tickets');
+      final list = (res.data?['tickets'] as List?) ?? const [];
+      return list.whereType<Map<String, dynamic>>().toList();
+    } catch (e) {
+      debugPrint('fetchSupportTickets failed: $e');
+      return null;
+    }
+  }
+
+  Future<void> patchSupportTicket(
+    String ticketId, {
+    String? status,
+    String? adminReply,
+    bool unbanAccount = false,
+  }) async {
+    try {
+      await dio.patch<Map<String, dynamic>>(
+        '/live/support/tickets/$ticketId',
+        data: {
+          if (status != null) 'status': status,
+          if (adminReply != null) 'adminReply': adminReply,
+          if (unbanAccount) 'unbanAccount': true,
+        },
+      );
+    } on DioException catch (e) {
+      throw _mapDioError(e, 'Could not update support ticket.');
+    }
+  }
 }

@@ -175,6 +175,108 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  void _openLeaderboardSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.65,
+        minChildSize: 0.4,
+        maxChildSize: 0.9,
+        builder: (_, scrollCtrl) => Consumer(
+          builder: (context, ref, _) {
+            final lbAsync = ref.watch(leaderboardProvider);
+            final currentUid = ref.watch(currentUserIdProvider);
+            final cs = Theme.of(context).colorScheme;
+            return Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.emoji_events_rounded, color: Colors.amber),
+                      SizedBox(width: 8),
+                      Text('Community Leaderboard', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: lbAsync.when(
+                    loading: () => const Center(child: CircularProgressIndicator()),
+                    error: (_, __) => const Center(child: Text('Could not load leaderboard.')),
+                    data: (entries) {
+                      if (entries.isEmpty) {
+                        return const Center(child: Text('No citizen points recorded yet.'));
+                      }
+                      return ListView.separated(
+                        controller: scrollCtrl,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: entries.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, i) {
+                          final e = entries[i];
+                          final isMe = e.uid == currentUid;
+                          return GlassListTileSurface(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor: i == 0
+                                      ? Colors.amber
+                                      : i == 1
+                                          ? Colors.blueGrey.shade300
+                                          : i == 2
+                                              ? Colors.brown.shade300
+                                              : cs.primaryContainer,
+                                  child: Text(
+                                    '#${i + 1}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: i < 3 ? Colors.black87 : cs.onPrimaryContainer,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        isMe ? '${e.name} (You)' : e.name,
+                                        style: const TextStyle(fontWeight: FontWeight.w700),
+                                      ),
+                                      Text(
+                                        '${e.rank}  •  ${e.reportsCount} reports (${e.resolvedCount} resolved)',
+                                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  '${e.points} pts',
+                                  style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   void _openStrikesDialog(UserProfile user) {
     final cs = Theme.of(context).colorScheme;
     showDialog<void>(
@@ -367,6 +469,78 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               children: [
                 const Divider(height: 1),
                 if (user != null && !user.isAdmin) ...[
+                  GlassListTileSurface(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.workspace_premium_rounded, color: cs.primary),
+                                const SizedBox(width: 8),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(user.civicRank, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                                    Text(
+                                      user.points >= 350
+                                          ? 'Top Civic Tier Reached'
+                                          : '${user.nextRankThreshold - user.points} pts to ${user.nextRankName}',
+                                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: cs.primary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${user.points} pts',
+                                style: TextStyle(fontWeight: FontWeight.w800, color: cs.primary),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: user.rankProgress.clamp(0.0, 1.0),
+                            minHeight: 7,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            Chip(label: Text('+10 Report', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact),
+                            Chip(label: Text('+25 Verified', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact),
+                            Chip(label: Text('+40 Resolved', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact),
+                            Chip(label: Text('+5 Confirm', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: _openLeaderboardSheet,
+                            icon: const Icon(Icons.emoji_events_outlined, size: 18),
+                            label: const Text('View Leaderboard'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Divider(height: 1),
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.manage_accounts_outlined),
