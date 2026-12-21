@@ -387,3 +387,70 @@ def test_points_confirmations_leaderboard_and_support_appeals(tmp_path, monkeypa
     # Logout revokes active session
     lo = client.post("/live/auth/logout", headers={"X-Session-Token": tok2})
     assert lo.status_code == 200 and store.get_session(tok2) is None
+
+
+def test_firebase_primary_with_sqlite_fallback(tmp_path):
+    from backend.app.live_store import LiveStore
+
+    class _FakeDoc:
+        def __init__(self, doc_id: str, data: dict):
+            self.id = doc_id
+            self._data = data
+
+        def to_dict(self):
+            return dict(self._data)
+
+    class _FakeDocRef:
+        def __init__(self, col: dict, doc_id: str, fail_flag: list[bool]):
+            self._col = col
+            self._id = doc_id
+            self._fail = fail_flag
+
+        def set(self, data: dict):
+            if self._fail[0]:
+                raise RuntimeError("Simulated Firestore offline")
+            self._col[self._id] = dict(data)
+
+        def delete(self):
+            if self._fail[0]:
+                raise RuntimeError("Simulated Firestore offline")
+            self._col.pop(self._id, None)
+
+    class _FakeColRef:
+        def __init__(self, col: dict, fail_flag: list[bool]):
+            self._col = col
+            self._fail = fail_flag
+
+        def document(self, doc_id: str):
+            return _FakeDocRef(self._col, doc_id, self._fail)
+
+        def stream(self):
+            return [_FakeDoc(k, v) for k, v in self._col.items()]
+
+    class _FakeFirestore:
+        def __init__(self):
+            self.data: dict[str, dict] = {}
+            self.fail = [False]
+
+        def collection(self, name: str):
+            return _FakeColRef(self.data.setdefault(name, {}), self.fail)
+
+    fs = _FakeFirestore()
+    store1 = LiveStore(tmp_path / "run1")
+    assert store1.enable_firebase(firestore_client=fs) is True
+    assert store1.storage_mode == "firebase+sqlite_fallback"
+
+    store1.upsert_account({"uid": "cit-fb", "name": "Hafiz", "email": "hafiz@test.com", "role": "citizen", "points": 45})
+    store1.upsert_report({"id": "REP-FB", "userId": "cit-fb", "status": "Verified"})
+    assert "cit-fb" in fs.data["live_accounts"] and "REP-FB" in fs.data["live_reports"]
+
+    # Simulate Colab restart with brand-new empty SQLite dir -> hydrates from Firestore!
+    store2 = LiveStore(tmp_path / "run2_after_restart")
+    assert store2.enable_firebase(firestore_client=fs) is True
+    assert store2.get_account_raw("cit-fb")["points"] == 45
+    assert store2.get_report("REP-FB")["status"] == "Verified"
+
+    # Simulate Firestore going offline -> SQLite fallback still persists cleanly without raising
+    fs.fail[0] = True
+    store2.adjust_account_points("cit-fb", 10)
+    assert store2.get_account_raw("cit-fb")["points"] == 55

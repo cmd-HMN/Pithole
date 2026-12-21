@@ -11,6 +11,7 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     gpu_available: bool
     models_loaded: bool
+    storage_mode: str = "sqlite_local"
 
 
 class DetectionSchema(BaseModel):

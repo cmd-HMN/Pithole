@@ -55,6 +55,11 @@ _ws_clients: set[WebSocket] = set()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if settings.firebase_service_account_path:
+        _live_store.enable_firebase(
+            settings.firebase_service_account_path,
+            settings.firebase_storage_bucket,
+        )
     _live_store.ensure_default_admin(settings.default_admin_email, settings.default_admin_password)
     yield
 
@@ -263,7 +268,12 @@ def _run_live_prioritization(report_dict: dict[str, Any], existing_reports: list
 
 @app.get("/health", response_model=HealthResponse)
 async def health() -> HealthResponse:
-    return HealthResponse(status="ok", gpu_available=torch.cuda.is_available(), models_loaded=_pipeline is not None)
+    return HealthResponse(
+        status="ok",
+        gpu_available=torch.cuda.is_available(),
+        models_loaded=_pipeline is not None,
+        storage_mode=_live_store.storage_mode,
+    )
 
 
 @app.post("/analyze", response_model=AnalyzeResponse)

@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -14,6 +15,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+logger = logging.getLogger(__name__)
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PBKDF2_ITERATIONS = 120_000
@@ -68,7 +71,97 @@ class LiveStore:
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.root_dir / "state.db"
         self._lock = threading.RLock()
+        self._fs_db: Any = None
+        self._fs_bucket: Any = None
+        self.storage_mode: str = "sqlite_local"
         self._init_db()
+
+    # --- Optional Firebase Primary (with automatic SQLite local fallback) ---
+    def enable_firebase(
+        self,
+        service_account_path: str = "",
+        storage_bucket: str = "",
+        *,
+        firestore_client: Any = None,
+        storage_bucket_obj: Any = None,
+    ) -> bool:
+        """Enable Firebase Firestore (+ optional Storage) as primary persistence with SQLite fallback."""
+        try:
+            if firestore_client is not None:
+                self._fs_db = firestore_client
+                self._fs_bucket = storage_bucket_obj
+            else:
+                sa_path = Path(service_account_path).expanduser()
+                if not service_account_path or not sa_path.exists():
+                    return False
+                import firebase_admin
+                from firebase_admin import credentials, firestore, storage
+
+                if not firebase_admin._apps:
+                    opts = {"storageBucket": storage_bucket} if storage_bucket else None
+                    firebase_admin.initialize_app(credentials.Certificate(str(sa_path)), opts)
+                self._fs_db = firestore.client()
+                self._fs_bucket = storage.bucket(storage_bucket) if storage_bucket else None
+            self.storage_mode = "firebase+sqlite_fallback"
+            self._bootstrap_from_firestore()
+            logger.info("LiveStore running in %s mode.", self.storage_mode)
+            return True
+        except Exception as exc:
+            logger.warning("Firebase init failed (%s) — falling back to local SQLite.", exc)
+            self._fs_db = None
+            self._fs_bucket = None
+            self.storage_mode = "sqlite_local"
+            return False
+
+    def _fs_set(self, collection: str, doc_id: str, data: dict[str, Any]) -> None:
+        if self._fs_db is None:
+            return
+        try:
+            self._fs_db.collection(collection).document(doc_id).set(data)
+        except Exception as exc:
+            logger.warning("Firestore write %s/%s failed (kept in SQLite fallback): %s", collection, doc_id, exc)
+
+    def _fs_delete(self, collection: str, doc_id: str) -> None:
+        if self._fs_db is None:
+            return
+        try:
+            self._fs_db.collection(collection).document(doc_id).delete()
+        except Exception as exc:
+            logger.warning("Firestore delete %s/%s failed (kept in SQLite fallback): %s", collection, doc_id, exc)
+
+    def _bootstrap_from_firestore(self) -> None:
+        """Hydrate local SQLite cache from Firestore on startup (survives Colab/container restarts)."""
+        if self._fs_db is None:
+            return
+        mapping = [
+            ("live_reports", "reports", "id"),
+            ("live_accounts", "accounts", "uid"),
+            ("live_notifications", "notifications", "id"),
+            ("live_support_tickets", "support_tickets", "id"),
+        ]
+        try:
+            with self._lock, self._connect() as conn:
+                for fs_col, sql_table, id_key in mapping:
+                    for doc in self._fs_db.collection(fs_col).stream():
+                        rec = doc.to_dict() or {}
+                        rec_id = str(rec.get(id_key) or doc.id)
+                        if not rec_id:
+                            continue
+                        rec[id_key] = rec_id
+                        seq = int(rec.pop("_seq", 0) or self._next_seq(conn, sql_table))
+                        if sql_table == "notifications":
+                            conn.execute(
+                                "INSERT OR REPLACE INTO notifications (id, user_id, seq, data_json) VALUES (?, ?, ?, ?)",
+                                (rec_id, str(rec.get("userId", "")), seq, json.dumps(rec)),
+                            )
+                        else:
+                            col_id = "uid" if sql_table == "accounts" else "id"
+                            conn.execute(
+                                f"INSERT OR REPLACE INTO {sql_table} ({col_id}, seq, data_json) VALUES (?, ?, ?)",
+                                (rec_id, seq, json.dumps(rec)),
+                            )
+        except Exception as exc:
+            logger.warning("Firestore bootstrap failed (using local SQLite): %s", exc)
 
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -203,6 +296,7 @@ class LiveStore:
                 "INSERT OR REPLACE INTO reports (id, seq, data_json) VALUES (?, ?, ?)",
                 (rid, seq, json.dumps(record)),
             )
+        self._fs_set("live_reports", rid, {**record, "_seq": seq})
         return record
 
     def patch_report(self, report_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
@@ -210,27 +304,31 @@ class LiveStore:
             row = conn.execute("SELECT seq, data_json FROM reports WHERE id = ?", (report_id,)).fetchone()
             if not row:
                 return None
+            seq = int(row[0])
             rec = json.loads(row[1])
             for key in ("status", "adminRemarks", "isFlaggedFake", "confirmedBy", "pointsAwardedStages"):
                 if key in updates:
                     rec[key] = updates[key]
             conn.execute("UPDATE reports SET data_json = ? WHERE id = ?", (json.dumps(rec), report_id))
-            return rec
+        self._fs_set("live_reports", report_id, {**rec, "_seq": seq})
+        return rec
 
     def confirm_report(self, report_id: str, uid: str) -> tuple[dict[str, Any] | None, bool]:
         """Add uid to report.confirmedBy if not already present. Returns (report, added)."""
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT data_json FROM reports WHERE id = ?", (report_id,)).fetchone()
+            row = conn.execute("SELECT seq, data_json FROM reports WHERE id = ?", (report_id,)).fetchone()
             if not row:
                 return None, False
-            rec = json.loads(row[0])
+            seq = int(row[0])
+            rec = json.loads(row[1])
             confirmed = list(rec.get("confirmedBy") or [])
             if uid in confirmed:
                 return rec, False
             confirmed.append(uid)
             rec["confirmedBy"] = confirmed
             conn.execute("UPDATE reports SET data_json = ? WHERE id = ?", (json.dumps(rec), report_id))
-            return rec, True
+        self._fs_set("live_reports", report_id, {**rec, "_seq": seq})
+        return rec, True
 
     def delete_reports_for_user(self, uid: str) -> int:
         """Delete all reports submitted by a banned user."""
@@ -239,7 +337,9 @@ class LiveStore:
             to_delete = [rid for rid, raw in rows if str(json.loads(raw).get("userId", "")) == uid]
             for rid in to_delete:
                 conn.execute("DELETE FROM reports WHERE id = ?", (rid,))
-            return len(to_delete)
+        for rid in to_delete:
+            self._fs_delete("live_reports", rid)
+        return len(to_delete)
 
     # --- Accounts ---
     def list_accounts(self, *, include_cnic: bool = False) -> list[dict[str, Any]]:
@@ -282,6 +382,7 @@ class LiveStore:
                 "INSERT OR REPLACE INTO accounts (uid, seq, data_json) VALUES (?, ?, ?)",
                 (uid, seq, json.dumps(stored)),
             )
+        self._fs_set("live_accounts", uid, {**stored, "_seq": seq})
         return sanitize_account(stored)
 
     def patch_account(self, uid: str, updates: dict[str, Any]) -> dict[str, Any] | None:
@@ -289,6 +390,7 @@ class LiveStore:
             row = conn.execute("SELECT seq, data_json FROM accounts WHERE uid = ?", (uid,)).fetchone()
             if not row:
                 return None
+            seq = int(row[0])
             rec = json.loads(row[1])
             for key in ("name", "email", "avatarBase64", "verificationStatus", "strikes", "isBanned", "points"):
                 if key in updates:
@@ -296,19 +398,22 @@ class LiveStore:
             conn.execute("UPDATE accounts SET data_json = ? WHERE uid = ?", (json.dumps(rec), uid))
         if updates.get("isBanned"):
             self.delete_sessions_for_user(uid)
+        self._fs_set("live_accounts", uid, {**rec, "_seq": seq})
         return sanitize_account(rec)
 
     def adjust_account_points(self, uid: str, delta: int) -> dict[str, Any] | None:
         """Atomically add/subtract civic points on an account, floored at 0."""
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT data_json FROM accounts WHERE uid = ?", (uid,)).fetchone()
+            row = conn.execute("SELECT seq, data_json FROM accounts WHERE uid = ?", (uid,)).fetchone()
             if not row:
                 return None
-            rec = json.loads(row[0])
+            seq = int(row[0])
+            rec = json.loads(row[1])
             current = int(rec.get("points", 0) or 0)
             rec["points"] = max(0, current + int(delta))
             conn.execute("UPDATE accounts SET data_json = ? WHERE uid = ?", (json.dumps(rec), uid))
-            return sanitize_account(rec)
+        self._fs_set("live_accounts", uid, {**rec, "_seq": seq})
+        return sanitize_account(rec)
 
     # --- Support / Appeal Tickets ---
     def list_support_tickets(self) -> list[dict[str, Any]]:
@@ -333,19 +438,22 @@ class LiveStore:
                 "INSERT OR REPLACE INTO support_tickets (id, seq, data_json) VALUES (?, ?, ?)",
                 (tid, seq, json.dumps(record)),
             )
+        self._fs_set("live_support_tickets", tid, {**record, "_seq": seq})
         return record
 
     def patch_support_ticket(self, ticket_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT data_json FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
+            row = conn.execute("SELECT seq, data_json FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
             if not row:
                 return None
-            rec = json.loads(row[0])
+            seq = int(row[0])
+            rec = json.loads(row[1])
             for key in ("status", "adminReply", "resolvedAt", "messages"):
                 if key in updates:
                     rec[key] = updates[key]
             conn.execute("UPDATE support_tickets SET data_json = ? WHERE id = ?", (json.dumps(rec), ticket_id))
-            return rec
+        self._fs_set("live_support_tickets", ticket_id, {**rec, "_seq": seq})
+        return rec
 
     def append_support_message(
         self,
@@ -355,17 +463,19 @@ class LiveStore:
         reopen: bool = False,
     ) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT data_json FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
+            row = conn.execute("SELECT seq, data_json FROM support_tickets WHERE id = ?", (ticket_id,)).fetchone()
             if not row:
                 return None
-            rec = json.loads(row[0])
+            seq = int(row[0])
+            rec = json.loads(row[1])
             msgs = list(rec.get("messages") or [])
             msgs.append(message)
             rec["messages"] = msgs
             if reopen and rec.get("status") != "open":
                 rec["status"] = "open"
             conn.execute("UPDATE support_tickets SET data_json = ? WHERE id = ?", (json.dumps(rec), ticket_id))
-            return rec
+        self._fs_set("live_support_tickets", ticket_id, {**rec, "_seq": seq})
+        return rec
 
     # --- Notifications ---
     def list_notifications(self, user_id: str | None = None) -> list[dict[str, Any]]:
