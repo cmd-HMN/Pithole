@@ -12,6 +12,7 @@
   </p>
   <p align="center">
     <a href="#more-about-pithole">More About Pithole</a> •
+    <a href="#required-files--credentials">Required Files</a> •
     <a href="#installation">Installation</a> •
     <a href="#quick-start">Quick Start</a> •
     <a href="#model-benchmarks">Model Benchmarks</a> •
@@ -29,12 +30,25 @@
 Pithole combines two core components in one repository:
 
 - **4-Stage 4 GB-VRAM Computer Vision Pipeline (`cv/` & `backend/app/cv_pipeline/`)** — Multi-family RDD2022 road damage detection (`D00` Longitudinal, `D10` Transverse, `D20` Alligator, `D40` Pothole), box-prompted `MobileSAM` segmentation, `Depth Anything V2 Small` relative depth estimation, and rule-based severity scoring ($S = 0.4\,\text{Area} + 0.3\,\text{Depth} + 0.3\,\text{Class}$).
-- **Real-Time Civic & Municipal App (`app/` & `backend/app/`)** — Cross-platform Flutter app (Android, Windows, Linux, Web) backed by FastAPI, WebSockets (`/ws/live`), SQLite persistence, a LangGraph prioritization agent ($P = 100(0.40S + 0.20R + 0.20N + 0.10A + 0.10L)$), OpenStreetMap (`flutter_map` + Overpass API), and ReportLab PDF generation.
+- **Real-Time Civic & Municipal App (`app/` & `backend/app/`)** — Cross-platform Flutter app (Android, Windows, Linux, Web) with Liquid Glass UI, backed by FastAPI, WebSockets (`/ws/live`), **Firebase Firestore primary persistence with automatic SQLite fallback**, a LangGraph prioritization agent ($P = 100(0.40S + 0.20R + 0.20N + 0.10A + 0.10L)$), OpenStreetMap (`flutter_map` + Carto fallback + Overpass API), and ReportLab PDF generation.
 
 Key capabilities:
 
-- **Citizen Portal:** CNIC + Date of Birth verification signup, geo-tagged photo reporting, interactive Original / Mask / Depth / Compare viewer with fullscreen zoom & save, live repair timeline, and PDF download.
-- **Admin Portal:** Priority-ranked maintenance queue (`Pending` / `Assigned` / `Resolved`) with search & severity filters, CNIC account approval workflow, fake-image flagging with 3-strike automatic account suspension, and instant WebSocket push notifications.
+- **Citizen Portal:** CNIC + Date of Birth signup, geo-tagged photo & video reporting, interactive Original / Mask / Depth / Compare viewer with fullscreen zoom, live repair timeline, PDF download, **Civic Points & Ranks** (`Scout` → `City Hero`) with **Community Leaderboard**, **Confirm Damage (+5 pts)** upvotes, **Login Help Center & Live Support Chat**, and single-device session security.
+- **Admin Portal:** Priority-ranked maintenance queue (`Pending` / `Assigned` / `Resolved`), CNIC approval workflow, fake-image flagging with 3-strike automatic ban (auto-purging banned users' reports from the map), dedicated **Support & Appeals** tab with live chat + 1-tap **Unban & Resolve**, and real-time WebSocket notifications.
+
+## Required Files & Credentials
+
+| File / Asset | Required For | Committed to Git? | How to Get / Place It |
+|---|---|---|---|
+| `runs/weights/yolo12s_RDD2022_best.pt` | Road damage detection (`D00`–`D40`) | No (gitignored) | Auto-downloaded by `setup.py`, Colab, or FastAPI startup |
+| `runs/weights/mobile_sam.pt` | Damage mask segmentation | No (gitignored) | Auto-downloaded by `setup.py`, Colab, or FastAPI startup |
+| `Depth-Anything-V2-Small-hf` (HF cache) | Plane-detrended relative depth | No (HF cache) | Auto-downloaded on first run |
+| `.env` | Backend host, confidence (`0.25`), optional Groq & Firebase paths | No (gitignored) | Auto-created from [`.env.example`](.env.example) by `setup.py` |
+| `firebase-service-account.json` | Live **Firebase Firestore** primary persistence & Colab auto-URL sync | No (gitignored) | Firebase Console → *Project Settings → Service Accounts → Generate new private key*. Put in repo root (local) or `/content/` (Colab). *Optional: app falls back to local SQLite if omitted.* |
+| `app/android/app/google-services.json` | Android Firebase SDK & automatic server URL discovery (`app_config/server`) | No (gitignored) | Firebase Console → *Project Settings → Android app* (`com.cmdhmn.pith0le`). Also add its JSON text as GitHub Secret `GOOGLE_SERVICES_JSON` for Release APKs. |
+| `firebase/firestore.rules` | Public read-only `app_config/server` discovery | Yes | Publish in Firebase Console → *Firestore → Rules* |
+| `ffmpeg` (system binary) | H.264 video transcoding for mobile playback | System package | `sudo apt install ffmpeg` / `sudo pacman -S ffmpeg` / `winget install Gyan.FFmpeg` |
 
 ## Installation
 
@@ -71,21 +85,34 @@ uv run python setup.py
 
 ## Quick Start
 
-### 1. Start the FastAPI Backend
+### Option A — Mobile Android APK + Google Colab Free T4 GPU (No Laptop Needed)
 
-**Linux / macOS:**
+1. **Download the Android APK:** Open **GitHub → [Releases](https://github.com/cmd-HMN/Pithole/releases)** → download and install **`pithole-road-damage.apk`** (automatically built by [`.github/workflows/build-android-apk.yml`](.github/workflows/build-android-apk.yml)).
+2. **Start the Cloud T4 GPU Backend:** Open [`colab_backend.ipynb`](https://colab.research.google.com/github/cmd-HMN/Pithole/blob/main/colab_backend.ipynb) in Google Colab:
+   - Click **Runtime → Change runtime type → T4 GPU → Save**.
+   - *(Recommended)* Upload `firebase-service-account.json` to `/content/` in Colab's Files sidebar so Firestore persists all data and auto-publishes the live URL to `app_config/server`.
+   - Click **Runtime → Run all** — starts FastAPI + free Cloudflare HTTPS tunnel (`https://....trycloudflare.com`).
+3. **Open the APK on your phone:** It auto-fetches the live Colab URL from Firebase on startup (or tap **Server URL → Sync Firebase** / paste the tunnel URL manually on the Login screen).
+
+> **Default Admin Login:** `admin@gmail.com` / `12345678900900` (override via `DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD` in `.env`).
+
+### Option B — Run Locally (Laptop / Desktop)
+
+**1. Start the FastAPI Backend:**
 
 ```bash
-PYTHONPATH=. uv run uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+# Linux / macOS (use --host 0.0.0.0 if connecting a phone on the same Wi-Fi)
+PYTHONPATH=. uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
-
-**Windows (PowerShell):**
 
 ```powershell
-$env:PYTHONPATH="."; uv run uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+# Windows (PowerShell)
+$env:PYTHONPATH="."; uv run uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 
-### 2. Run the Flutter App
+*(Verify `http://127.0.0.1:8000/health` — shows `"storage_mode": "firebase+sqlite_fallback"` when Firebase is configured, or `"sqlite_local"` otherwise.)*
+
+**2. Run the Flutter App:**
 
 ```bash
 cd app
@@ -94,7 +121,7 @@ flutter run -d linux     # Linux desktop
 flutter run              # Android emulator or connected phone
 ```
 
-### 3. Execute the Computer Vision Notebook
+### Option C — Execute the Computer Vision Research Notebook
 
 All CV experiments, EDA, pHash zero-leakage splits, 4-family comparisons, SAM/Depth ablations, and confusion matrices live in [`cv/notebooks/setup.ipynb`](cv/notebooks/setup.ipynb):
 
@@ -122,10 +149,10 @@ Measured on a local **NVIDIA GeForce RTX 3050 Laptop GPU (4 GB VRAM)** across `6
 ## Testing
 
 ```bash
-# Python CV, Agent, FastAPI & SQLite Persistence (11 passed)
+# Python CV, Agent, FastAPI, Firebase+SQLite Persistence & Auth (24 passed)
 PYTHONPATH=. uv run pytest backend/tests/ -v
 
-# Flutter Theme Contrast, Geohash Parity, Auth & Moderation (5 passed)
+# Flutter Theme Contrast, Geohash Parity, Auth, Moderation & Liquid Glass (7 passed)
 cd app && flutter test
 ```
 
