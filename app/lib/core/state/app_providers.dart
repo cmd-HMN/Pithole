@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +29,31 @@ class ApiBaseUrlNotifier extends StateNotifier<String> {
       final saved = prefs.getString(_prefApiBaseUrl)?.trim();
       if (saved != null && saved.isNotEmpty) state = saved;
     } catch (_) {}
+    await syncFromFirebase();
+  }
+
+  /// Auto-discover live backend URL published by Colab/server to Firestore `app_config/server`.
+  Future<String?> syncFromFirebase() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      if (Firebase.apps.isEmpty) return null;
+      final snap = await FirebaseFirestore.instance
+          .collection('app_config')
+          .doc('server')
+          .get()
+          .timeout(const Duration(seconds: 4));
+      final url = (snap.data()?['apiBaseUrl'] ?? '').toString().trim().replaceAll(RegExp(r'/+$'), '');
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        if (!mounted) return url;
+        state = url;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_prefApiBaseUrl, url);
+        return url;
+      }
+    } catch (e) {
+      debugPrint('Firebase server discovery skipped: $e');
+    }
+    return null;
   }
 
   Future<void> setUrl(String rawUrl) async {

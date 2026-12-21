@@ -119,14 +119,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           actions: [
             TextButton(
               onPressed: () async {
-                await ref.read(apiBaseUrlProvider.notifier).reset();
-                ctrl.text = ref.read(apiBaseUrlProvider);
-                setDlg(() {
-                  statusMsg = 'Reset to default URL.';
-                  okStatus = true;
-                });
+                final synced = await ref.read(apiBaseUrlProvider.notifier).syncFromFirebase();
+                if (synced != null) {
+                  ctrl.text = synced;
+                  final healthy = await ref.read(apiClientProvider).checkHealth();
+                  setDlg(() {
+                    okStatus = healthy;
+                    statusMsg = healthy ? 'Synced from Firebase & connected!' : 'Synced $synced (server waking up).';
+                  });
+                } else {
+                  setDlg(() {
+                    okStatus = false;
+                    statusMsg = 'No live URL found in Firebase app_config/server.';
+                  });
+                }
               },
-              child: const Text('Reset'),
+              child: const Text('Sync Firebase'),
             ),
             TextButton(
               onPressed: () async {
