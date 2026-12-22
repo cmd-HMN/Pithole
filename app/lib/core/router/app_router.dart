@@ -44,6 +44,7 @@ class _RouterRefreshNotifier extends ChangeNotifier {
       if (next != null && next.isBanned) {
         Future.microtask(() {
           _ref.read(apiClientProvider).logoutLive();
+          clearPersistedSession();
           _ref.read(currentUserIdProvider.notifier).state = null;
         });
       }
@@ -66,6 +67,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       final user = ref.read(currentUserProvider);
       final loc = state.matchedLocation;
       if (user == null || user.isBanned) {
+        if (loc == '/onboarding' && ref.read(onboardingDoneProvider)) return '/login';
         if (loc == '/onboarding' || loc == '/login') return null;
         return '/login';
       }

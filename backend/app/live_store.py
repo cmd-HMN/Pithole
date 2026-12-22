@@ -160,6 +160,14 @@ class LiveStore:
                                 f"INSERT OR REPLACE INTO {sql_table} ({col_id}, seq, data_json) VALUES (?, ?, ?)",
                                 (rec_id, seq, json.dumps(rec)),
                             )
+                for doc in self._fs_db.collection("live_sessions").stream():
+                    s = doc.to_dict() or {}
+                    tok = str(s.get("token") or doc.id)
+                    if tok and s.get("uid"):
+                        conn.execute(
+                            "INSERT OR REPLACE INTO sessions (token, uid, role, created_at) VALUES (?, ?, ?, ?)",
+                            (tok, str(s["uid"]), str(s.get("role", "citizen")), str(s.get("createdAt", ""))),
+                        )
         except Exception as exc:
             logger.warning("Firestore bootstrap failed (using local SQLite): %s", exc)
 
@@ -255,6 +263,7 @@ class LiveStore:
                 "INSERT INTO sessions (token, uid, role, created_at) VALUES (?, ?, ?, ?)",
                 (token, uid, role, now_iso),
             )
+        self._fs_set("live_sessions", token, {"token": token, "uid": uid, "role": role, "createdAt": now_iso})
         return token
 
     def get_session(self, token: str) -> dict[str, str] | None:
@@ -271,10 +280,15 @@ class LiveStore:
             return
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        self._fs_delete("live_sessions", token)
 
     def delete_sessions_for_user(self, uid: str) -> None:
         with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT token FROM sessions WHERE uid = ?", (uid,)).fetchall()
+            tokens = [str(r[0]) for r in rows]
             conn.execute("DELETE FROM sessions WHERE uid = ?", (uid,))
+        for tok in tokens:
+            self._fs_delete("live_sessions", tok)
 
     # --- Reports ---
     def list_reports(self) -> list[dict[str, Any]]:

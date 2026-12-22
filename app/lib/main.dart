@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/router/app_router.dart';
 import 'core/state/app_providers.dart';
@@ -16,7 +17,20 @@ Future<void> main() async {
       debugPrint('Firebase init skipped (using backend SQLite fallback): $e');
     }
   }
-  runApp(const ProviderScope(child: RoadDamageApp()));
+  SharedPreferences? prefs;
+  try {
+    prefs = await SharedPreferences.getInstance();
+  } catch (e) {
+    debugPrint('SharedPreferences preload skipped: $e');
+  }
+  runApp(
+    ProviderScope(
+      overrides: [
+        if (prefs != null) preloadedPrefsProvider.overrideWithValue(prefs),
+      ],
+      child: const RoadDamageApp(),
+    ),
+  );
 }
 
 class RoadDamageApp extends ConsumerWidget {

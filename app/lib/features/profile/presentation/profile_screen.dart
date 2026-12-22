@@ -653,6 +653,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   icon: Icons.logout_rounded,
                   onPressed: () async {
                     await ref.read(apiClientProvider).logoutLive();
+                    await clearPersistedSession();
                     if (!context.mounted) return;
                     ref.read(currentUserIdProvider.notifier).state = null;
                     context.go('/login');

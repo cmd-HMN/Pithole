@@ -16,6 +16,37 @@ const String _prefDarkMode = 'pithole_dark_mode';
 const String _prefOnboardingDone = 'pithole_onboarding_done';
 const String _prefReduceTransparency = 'pithole_reduce_transparency';
 const String _prefApiBaseUrl = 'pithole_api_base_url';
+const String _prefSessionToken = 'pithole_session_token';
+const String _prefSessionUid = 'pithole_session_uid';
+const String _prefSessionUserJson = 'pithole_session_user_json';
+
+final preloadedPrefsProvider = Provider<SharedPreferences?>((ref) => null);
+
+Future<void> savePersistedSession({
+  required String token,
+  required String uid,
+  required Map<String, dynamic> userMap,
+}) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefSessionToken, token);
+    await prefs.setString(_prefSessionUid, uid);
+    // Store lightweight user snapshot (without bulky base64 images) for instant startup restore.
+    final slim = Map<String, dynamic>.from(userMap)
+      ..remove('cnicBase64')
+      ..remove('avatarBase64');
+    await prefs.setString(_prefSessionUserJson, jsonEncode(slim));
+  } catch (_) {}
+}
+
+Future<void> clearPersistedSession() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefSessionToken);
+    await prefs.remove(_prefSessionUid);
+    await prefs.remove(_prefSessionUserJson);
+  } catch (_) {}
+}
 
 class ApiBaseUrlNotifier extends StateNotifier<String> {
   ApiBaseUrlNotifier() : super(defaultApiBaseUrl()) {
@@ -124,13 +155,25 @@ class ThemeModeNotifier extends StateNotifier<ThemeMode> {
 }
 
 final themeModeProvider = StateNotifierProvider<ThemeModeNotifier, ThemeMode>((ref) => ThemeModeNotifier());
-final onboardingDoneProvider =
-    StateNotifierProvider<PersistedBoolNotifier, bool>((ref) => PersistedBoolNotifier(_prefOnboardingDone));
-final reduceTransparencyProvider =
-    StateNotifierProvider<PersistedBoolNotifier, bool>((ref) => PersistedBoolNotifier(_prefReduceTransparency));
+final onboardingDoneProvider = StateNotifierProvider<PersistedBoolNotifier, bool>((ref) {
+  final prefs = ref.watch(preloadedPrefsProvider);
+  return PersistedBoolNotifier(_prefOnboardingDone, initial: prefs?.getBool(_prefOnboardingDone) ?? false);
+});
+final reduceTransparencyProvider = StateNotifierProvider<PersistedBoolNotifier, bool>((ref) {
+  final prefs = ref.watch(preloadedPrefsProvider);
+  return PersistedBoolNotifier(_prefReduceTransparency, initial: prefs?.getBool(_prefReduceTransparency) ?? false);
+});
 
 final apiBaseUrlProvider = StateNotifierProvider<ApiBaseUrlNotifier, String>((ref) => ApiBaseUrlNotifier());
-final apiClientProvider = Provider<ApiClient>((ref) => ApiClient(baseUrl: ref.watch(apiBaseUrlProvider)));
+final apiClientProvider = Provider<ApiClient>((ref) {
+  final prefs = ref.watch(preloadedPrefsProvider);
+  final client = ApiClient(baseUrl: ref.watch(apiBaseUrlProvider));
+  final savedToken = prefs?.getString(_prefSessionToken);
+  if (savedToken != null && savedToken.isNotEmpty) {
+    client.sessionToken = savedToken;
+  }
+  return client;
+});
 final connectionStatusProvider = StateProvider<LiveConnectionState>((ref) => LiveConnectionState.connecting);
 final sessionRevokedNoticeProvider = StateProvider<String?>((ref) => null);
 
@@ -213,6 +256,7 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
       api.sessionToken = token;
       final user = _fromJson(userMap);
       state = [user, ...state.where((u) => u.uid != user.uid)];
+      await savePersistedSession(token: token, uid: user.uid, userMap: userMap);
       return (user, null);
     } on ApiException catch (e) {
       return (null, e.message);
@@ -253,6 +297,7 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
       api.sessionToken = token;
       final user = _fromJson(userMap).copyWith(cnicImageBytes: cnicImageBytes, hasCnic: true);
       state = [user, ...state.where((u) => u.uid != user.uid)];
+      await savePersistedSession(token: token, uid: user.uid, userMap: userMap);
       return (user, null);
     } on ApiException catch (e) {
       return (null, e.message);
@@ -381,11 +426,28 @@ class AccountsNotifier extends StateNotifier<List<UserProfile>> {
   }
 }
 
-final accountsProvider = StateNotifierProvider<AccountsNotifier, List<UserProfile>>(
-  (ref) => AccountsNotifier(ref.watch(apiClientProvider)),
-);
+final accountsProvider = StateNotifierProvider<AccountsNotifier, List<UserProfile>>((ref) {
+  final api = ref.watch(apiClientProvider);
+  final prefs = ref.watch(preloadedPrefsProvider);
+  List<UserProfile>? seed;
+  final rawUser = prefs?.getString(_prefSessionUserJson);
+  if (rawUser != null && rawUser.isNotEmpty) {
+    try {
+      final decoded = jsonDecode(rawUser);
+      if (decoded is Map<String, dynamic>) {
+        final tmp = AccountsNotifier();
+        seed = [tmp._fromJson(decoded)];
+      }
+    } catch (_) {}
+  }
+  return AccountsNotifier(api, seed);
+});
 
-final currentUserIdProvider = StateProvider<String?>((ref) => null);
+final currentUserIdProvider = StateProvider<String?>((ref) {
+  final prefs = ref.watch(preloadedPrefsProvider);
+  final uid = prefs?.getString(_prefSessionUid);
+  return (uid != null && uid.isNotEmpty) ? uid : null;
+});
 
 final currentUserProvider = Provider<UserProfile?>((ref) {
   final uid = ref.watch(currentUserIdProvider);
@@ -715,6 +777,7 @@ final liveSocketProvider = Provider<LiveSocketClient>((ref) {
         final currentUid = ref.read(currentUserIdProvider);
         if (currentUid != null && currentUid == revokedUid && api.sessionToken != activeToken) {
           api.sessionToken = null;
+          clearPersistedSession();
           ref.read(sessionRevokedNoticeProvider.notifier).state = activeToken.isNotEmpty
               ? 'You were signed out because your account was logged in on another device.'
               : 'Your session ended because you signed out on another device.';
