@@ -131,15 +131,23 @@ class ReportDetailScreen extends ConsumerWidget {
           const SizedBox(height: 8),
           Text('Suggested Action: ${r.priority.suggestedAction}', style: const TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 14),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Icon(Icons.verified_outlined, size: 18),
-              const SizedBox(width: 6),
-              Text(
-                '${r.confirmationCount} community confirmation${r.confirmationCount == 1 ? '' : 's'}',
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.verified_outlined, size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${r.confirmationCount} confirmation${r.confirmationCount == 1 ? '' : 's'}',
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
+                ],
               ),
-              const Spacer(),
               if (alreadyConfirmed)
                 const Chip(
                   avatar: Icon(Icons.check_circle_rounded, size: 16, color: Colors.green),
@@ -148,6 +156,10 @@ class ReportDetailScreen extends ConsumerWidget {
                 )
               else if (canConfirm)
                 OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
                   onPressed: () async {
                     try {
                       final pts = await ref.read(reportsProvider.notifier).confirmDamage(r.id, user.uid);
